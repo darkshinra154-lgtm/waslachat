@@ -399,6 +399,7 @@ class WasilFirestoreRepository(
             val preview = when (messageType) {
                 MessageType.VOICE -> "رسالة صوتية (${voiceDurationSec}ث)"
                 MessageType.IMAGE -> if (cleanText.isNotBlank()) "صورة: $cleanText" else "صورة مرفقة"
+                MessageType.POLL -> "استطلاع رأي جديد"
                 else -> cleanText
             }.take(500)
 

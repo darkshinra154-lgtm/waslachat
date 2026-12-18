@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -76,9 +78,11 @@ import java.util.Locale
 
 enum class ChatFilter(val label: String) {
     ALL("الكل"),
+    UNREAD("غير مقروءة"),
     AI("الذكاء الاصطناعي"),
     GROUPS("المجموعات"),
-    PINNED("المثبتة")
+    PINNED("المثبتة"),
+    ARCHIVED("الأرشيف")
 }
 
 @Composable
@@ -88,6 +92,8 @@ fun ChatsTabScreen(
     broadcastsState: UiState<List<BroadcastAnnouncement>>,
     currentUserId: String,
     selectedChatId: String?,
+    archivedChatIds: Set<String>,
+    onToggleArchive: (String) -> Unit,
     onSelectChat: (Chat) -> Unit,
     onCreateChat: (title: String, type: ChatType, members: List<String>, peerName: String) -> Unit
 ) {
@@ -97,6 +103,9 @@ fun ChatsTabScreen(
     var showNewChatDialog by remember { mutableStateOf(false) }
 
     val latestBroadcast = (broadcastsState as? UiState.Success)?.data?.firstOrNull()
+    val allChats = (chatsState as? UiState.Success)?.data.orEmpty()
+    val unreadTotal = allChats.count { it.unreadCount > 0L && it.id !in archivedChatIds }
+    val aiCount = allChats.count { it.parsedChatType == ChatType.AI }
 
     Scaffold(
         floatingActionButton = {
@@ -115,11 +124,25 @@ fun ChatsTabScreen(
                 .fillMaxSize()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
+            // Compact summary strip
+            if (chatsState is UiState.Success && allChats.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickStatPill("المحادثات: ${allChats.size - archivedChatIds.size}", WasilEmerald)
+                    QuickStatPill("غير مقروء: $unreadTotal", Color(0xFF0EA5E9))
+                    QuickStatPill("AI: $aiCount", AiAccent)
+                }
+            }
+
             // Search toggle row + filter chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showSearchBar) {
@@ -150,10 +173,13 @@ fun ChatsTabScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ChatFilter.entries.forEach { filter ->
+                            val label = if (filter == ChatFilter.ARCHIVED && archivedChatIds.isNotEmpty()) {
+                                "${filter.label} (${archivedChatIds.size})"
+                            } else filter.label
                             FilterChip(
                                 selected = activeFilter == filter,
                                 onClick = { activeFilter = filter },
-                                label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -170,7 +196,7 @@ fun ChatsTabScreen(
                 }
             }
 
-            // Live Broadcast Banner from Server Control Panel
+            // Live Broadcast Banner
             if (latestBroadcast != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -231,16 +257,19 @@ fun ChatsTabScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val filteredChats = remember(chatsState.data, searchQuery, activeFilter) {
+                    val filteredChats = remember(chatsState.data, searchQuery, activeFilter, archivedChatIds) {
                         chatsState.data.filter { chat ->
+                            val isArchived = chat.id in archivedChatIds
                             val matchesSearch = searchQuery.isBlank() ||
                                 chat.title.contains(searchQuery, ignoreCase = true) ||
                                 chat.lastMessageText.contains(searchQuery, ignoreCase = true)
                             val matchesFilter = when (activeFilter) {
-                                ChatFilter.ALL -> true
-                                ChatFilter.AI -> chat.parsedChatType == ChatType.AI
-                                ChatFilter.GROUPS -> chat.parsedChatType == ChatType.GROUP
-                                ChatFilter.PINNED -> chat.pinned
+                                ChatFilter.ALL -> !isArchived
+                                ChatFilter.UNREAD -> !isArchived && chat.unreadCount > 0L
+                                ChatFilter.AI -> !isArchived && chat.parsedChatType == ChatType.AI
+                                ChatFilter.GROUPS -> !isArchived && chat.parsedChatType == ChatType.GROUP
+                                ChatFilter.PINNED -> !isArchived && chat.pinned
+                                ChatFilter.ARCHIVED -> isArchived
                             }
                             matchesSearch && matchesFilter
                         }
@@ -255,19 +284,19 @@ fun ChatsTabScreen(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = Icons.Default.AddComment,
+                                    imageVector = if (activeFilter == ChatFilter.ARCHIVED) Icons.Default.Archive else Icons.Default.AddComment,
                                     contentDescription = null,
                                     tint = WasilEmerald.copy(alpha = 0.6f),
                                     modifier = Modifier.size(56.dp)
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = "لا توجد محادثات مطابقة",
+                                    text = if (activeFilter == ChatFilter.ARCHIVED) "الأرشيف فارغ" else "لا توجد محادثات مطابقة",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "اضغط على زر المحادثة الجديدة لبدء دردشة أو مجموعة.",
+                                    text = "اضغط على زر المحادثة الجديدة لبدء دردشة أو مجموعة أو غرفة AI.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -279,10 +308,13 @@ fun ChatsTabScreen(
                             contentPadding = PaddingValues(bottom = 88.dp)
                         ) {
                             items(filteredChats, key = { it.id }) { chat ->
+                                val isArchived = chat.id in archivedChatIds
                                 ChatListRow(
                                     chat = chat,
                                     isSelected = chat.id == selectedChatId,
+                                    isArchived = isArchived,
                                     currentUserId = currentUserId,
+                                    onToggleArchive = { onToggleArchive(chat.id) },
                                     onClick = { onSelectChat(chat) }
                                 )
                                 HorizontalDivider(
@@ -335,10 +367,28 @@ fun ChatsTabScreen(
 }
 
 @Composable
+private fun QuickStatPill(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun ChatListRow(
     chat: Chat,
     isSelected: Boolean,
+    isArchived: Boolean,
     currentUserId: String,
+    onToggleArchive: () -> Unit,
     onClick: () -> Unit
 ) {
     val isAi = chat.parsedChatType == ChatType.AI
@@ -354,7 +404,7 @@ private fun ChatListRow(
             .fillMaxWidth()
             .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
             .testTag("chat_item_${chat.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -439,8 +489,25 @@ private fun ChatListRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (chat.muted) {
+                if (chat.unreadCount > 0L) {
                     Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(WasilEmerald)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = chat.unreadCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF002117),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (chat.muted) {
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Default.NotificationsOff,
                         contentDescription = "مكتوم",
@@ -449,7 +516,7 @@ private fun ChatListRow(
                     )
                 }
                 if (chat.pinned) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Default.PushPin,
                         contentDescription = "مثبت",
@@ -458,6 +525,15 @@ private fun ChatListRow(
                     )
                 }
             }
+        }
+
+        IconButton(onClick = onToggleArchive) {
+            Icon(
+                imageVector = if (isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
+                contentDescription = if (isArchived) "استعادة" else "أرشفة",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -470,7 +546,7 @@ private fun NewChatDialog(
     onCreateGroup: (String, List<PublicUser>) -> Unit,
     onCreateAiTopic: (String) -> Unit
 ) {
-    var mode by remember { mutableStateOf(0) } // 0: Contact/Direct, 1: Group, 2: AI Room
+    var mode by remember { mutableStateOf(0) }
     var titleInput by remember { mutableStateOf("") }
     val selectedMembers = remember { mutableStateListOf<PublicUser>() }
 
@@ -483,21 +559,9 @@ private fun NewChatDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = mode == 0,
-                        onClick = { mode = 0 },
-                        label = { Text("فردي") }
-                    )
-                    FilterChip(
-                        selected = mode == 1,
-                        onClick = { mode = 1 },
-                        label = { Text("مجموعة") }
-                    )
-                    FilterChip(
-                        selected = mode == 2,
-                        onClick = { mode = 2 },
-                        label = { Text("غرفة AI") }
-                    )
+                    FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("فردي") })
+                    FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("مجموعة") })
+                    FilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text("غرفة AI") })
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -522,14 +586,11 @@ private fun NewChatDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "اختر الأعضاء (${selectedMembers.size}):",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        Text("اختر الأعضاء (${selectedMembers.size}):", style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.height(6.dp))
                         if (publicUsers.isEmpty()) {
                             Text(
-                                text = "لا يوجد مستخدمون آخرون مسجلون حالياً. يمكنك إنشاء المجموعة والبدء فوراً.",
+                                text = "لا يوجد مستخدمون آخرون حالياً. يمكنك إنشاء المجموعة والبدء فوراً.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -566,7 +627,7 @@ private fun NewChatDialog(
                     else -> {
                         if (publicUsers.isEmpty()) {
                             Text(
-                                text = "لم ينضم مستخدمون آخرون بعد. يمكنك إنشاء غرفة محادثة شخصية أو غرفة AI الآن، أو دعوة صديق لتسجيل الدخول.",
+                                text = "لم ينضم مستخدمون آخرون بعد. يمكنك إنشاء غرفة ملاحظات أو غرفة AI الآن.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -574,7 +635,7 @@ private fun NewChatDialog(
                             OutlinedTextField(
                                 value = titleInput,
                                 onValueChange = { titleInput = it },
-                                label = { Text("أو ابدأ ملاحظات/دردشة باسم مخصص") },
+                                label = { Text("اسم مساحة الملاحظات") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

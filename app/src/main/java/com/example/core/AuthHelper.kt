@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -43,12 +44,24 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private fun resolveWebClientId(context: Context): String? {
+    return try {
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Silent One-Tap check using GetGoogleIdOption (one option per request for API 36 stability).
+ */
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    onError: ((String) -> Unit)? = null
 ) {
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
@@ -58,9 +71,8 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
+        onError?.invoke("إعدادات Google Sign-In غير مكتملة (default_web_client_id مفقود).")
         onUnauthenticated()
         return
     }
@@ -85,12 +97,21 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: NoCredentialException) {
+            Log.d("Auth", "No authorized Google account cached yet: ${e.message}")
+            onError?.invoke("لا يوجد حساب Google محفوظ مسبقاً على الجهاز، استخدم اختيار الحساب أو الوضع المحلي.")
+            onUnauthenticated()
+        } catch (e: Exception) {
+            Log.w("Auth", "Auto Google Sign-In skipped: ${e.message}")
+            onError?.invoke("تعذر التسجيل السريع: ${e.localizedMessage ?: "حاول اختيار الحساب يدوياً"}")
             onUnauthenticated()
         }
     }
 }
 
+/**
+ * Interactive Google Sign-In using GetSignInWithGoogleOption (one option per request).
+ */
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -100,13 +121,11 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context")
+        onAuthError("تعذر فتح نافذة تسجيل Google بدون Activity صالحة.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    val clientId = resolveWebClientId(context) ?: run {
+        onAuthError("ملف إعدادات Google Services غير مهيأ (default_web_client_id مفقود). يمكنك الدخول بالوضع المحلي أو إضافة google_services.xml.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -120,7 +139,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type")
+                onAuthError("نوع بيانات الاعتماد غير مدعوم.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
@@ -129,7 +148,8 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            val detail = e.localizedMessage ?: "خطأ غير معروف"
+            onAuthError("فشل تسجيل Google ($detail). إذا كنت تستخدم APK من CodeAssist، أضف بصمة SHA-1 في Firebase أو استخدم الوضع المحلي مؤقتاً.")
         }
     }
 }

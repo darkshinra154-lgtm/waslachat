@@ -65,7 +65,7 @@
         "senderName": { "type": "string", "description": "Display name shown on bubble." },
         "senderRole": { "type": "string", "enum": ["USER", "AI", "SYSTEM"], "description": "Origin role of the message." },
         "text": { "type": "string", "description": "Message body text." },
-        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "SYSTEM"], "description": "Media type of the message." },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "POLL", "SYSTEM"], "description": "Media type of the message." },
         "mediaPreview": { "type": "string", "description": "Optional image URI or caption." },
         "voiceDurationSec": { "type": "integer", "description": "Voice note duration in seconds." },
         "replyToText": { "type": "string", "description": "Optional quoted message snippet." },

@@ -100,7 +100,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
              data.senderRole in ['USER', 'AI', 'SYSTEM'] &&
              data.text is string && data.text.size() <= 4000 &&
-             data.messageType in ['TEXT', 'IMAGE', 'VOICE', 'SYSTEM'] &&
+             data.messageType in ['TEXT', 'IMAGE', 'VOICE', 'POLL', 'SYSTEM'] &&
              (!('mediaPreview' in data) || (data.mediaPreview is string && data.mediaPreview.size() <= 500)) &&
              data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 600 &&
              (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 200)) &&

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,19 +23,24 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeUp
@@ -43,11 +49,13 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -65,7 +73,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +94,7 @@ import com.example.ui.theme.WasilDeepTeal
 import com.example.ui.theme.WasilEmerald
 import com.example.ui.viewmodel.ActiveCallSession
 import kotlinx.coroutines.delay
+import java.util.UUID
 
 @Composable
 fun UpdatesTabScreen(
@@ -94,6 +105,8 @@ fun UpdatesTabScreen(
 ) {
     var showCreateStatus by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<StatusStory?>(null) }
+    var broadcastQuery by remember { mutableStateOf("") }
+    var selectedPriority by remember { mutableStateOf<BroadcastPriority?>(null) }
 
     Scaffold(
         floatingActionButton = {
@@ -189,18 +202,69 @@ fun UpdatesTabScreen(
             }
 
             item {
-                Text(
-                    text = "القنوات وبث الخادم الرسمي",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "القنوات وبث الخادم الرسمي",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = broadcastQuery,
+                        onValueChange = { broadcastQuery = it },
+                        placeholder = { Text("ابحث في الإعلانات والقنوات...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (broadcastQuery.isNotBlank()) {
+                                IconButton(onClick = { broadcastQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("broadcast_search_input")
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedPriority == null,
+                            onClick = { selectedPriority = null },
+                            label = { Text("الكل") }
+                        )
+                        BroadcastPriority.entries.forEach { priority ->
+                            val label = when (priority) {
+                                BroadcastPriority.INFO -> "معلومات"
+                                BroadcastPriority.UPDATE -> "تحديث"
+                                BroadcastPriority.ALERT -> "تنبيه عاجل"
+                            }
+                            FilterChip(
+                                selected = selectedPriority == priority,
+                                onClick = { selectedPriority = if (selectedPriority == priority) null else priority },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
             }
 
             when (broadcastsState) {
                 is UiState.Loading -> item { CircularProgressIndicator(color = WasilEmerald) }
                 is UiState.Error -> item { Text(broadcastsState.message, color = MaterialTheme.colorScheme.error) }
                 is UiState.Success -> {
-                    if (broadcastsState.data.isEmpty()) {
+                    val filteredBroadcasts = broadcastsState.data.filter { item ->
+                        val matchesPriority = selectedPriority == null || item.parsedPriority == selectedPriority
+                        val q = broadcastQuery.trim()
+                        val matchesQuery = q.isEmpty() ||
+                            item.title.contains(q, ignoreCase = true) ||
+                            item.body.contains(q, ignoreCase = true) ||
+                            item.channelName.contains(q, ignoreCase = true)
+                        matchesPriority && matchesQuery
+                    }
+                    if (filteredBroadcasts.isEmpty()) {
                         item {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -208,7 +272,11 @@ fun UpdatesTabScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "لا توجد إعلانات حالياً. يمكنك نشر بث مباشر من لوحة التحكم.",
+                                    text = if (broadcastsState.data.isEmpty()) {
+                                        "لا توجد إعلانات حالياً. يمكنك نشر بث مباشر من لوحة التحكم."
+                                    } else {
+                                        "لا توجد إعلانات تطابق خيارات البحث أو التصفية."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp)
@@ -216,7 +284,7 @@ fun UpdatesTabScreen(
                             }
                         }
                     } else {
-                        items(broadcastsState.data, key = { it.id }) { broadcast ->
+                        items(filteredBroadcasts, key = { it.id }) { broadcast ->
                             BroadcastChannelCard(broadcast)
                         }
                     }
@@ -298,22 +366,92 @@ private fun CreateStatusDialog(
     onPublish: (String, String) -> Unit
 ) {
     var caption by remember { mutableStateOf("") }
-    val palette = listOf("#0B3E2F", "#1E3A8A", "#6D28D9", "#991B1B", "#0F766E")
+    var selectedMood by remember { mutableStateOf("") }
+    val palette = listOf("#0B3E2F", "#1E3A8A", "#6D28D9", "#991B1B", "#0F766E", "#B45309")
     var selectedHex by remember { mutableStateOf(palette.first()) }
+    val moods = listOf("✨", "🚀", "☕", "💡", "🎉", "🔥")
+    val templates = listOf(
+        "متاح الآن للمحادثة السريعة",
+        "إنجاز جديد اليوم الحمد لله",
+        "أعمل على مشروع ذكي جديد",
+        "وقت القهوة والتركيز"
+    )
+
+    val previewText = listOf(selectedMood, caption.trim()).filter { it.isNotBlank() }.joinToString(" ")
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("نشر حالة جديدة") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Live gradient preview card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    parseHexColor(selectedHex),
+                                    parseHexColor(selectedHex).copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = previewText.ifBlank { "معاينة حالتك ستظهر هنا" },
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 OutlinedTextField(
                     value = caption,
                     onValueChange = { caption = it },
                     label = { Text("اكتب نص الحالة") },
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth()
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("status_caption_input")
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                // Mood emoji tags
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    moods.forEach { emoji ->
+                        FilterChip(
+                            selected = selectedMood == emoji,
+                            onClick = { selectedMood = if (selectedMood == emoji) "" else emoji },
+                            label = { Text(emoji) }
+                        )
+                    }
+                }
+
+                // Quick templates
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    templates.forEach { tpl ->
+                        AssistChip(
+                            onClick = { caption = tpl },
+                            label = { Text(tpl, maxLines = 1) }
+                        )
+                    }
+                }
+
+                // Color presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     palette.forEach { hex ->
                         Box(
                             modifier = Modifier
@@ -321,8 +459,8 @@ private fun CreateStatusDialog(
                                 .clip(CircleShape)
                                 .background(parseHexColor(hex))
                                 .border(
-                                    width = if (selectedHex == hex) 3.dp else 0.dp,
-                                    color = Color.White,
+                                    width = if (selectedHex == hex) 3.dp else 1.dp,
+                                    color = if (selectedHex == hex) Color.White else Color.White.copy(alpha = 0.25f),
                                     shape = CircleShape
                                 )
                                 .clickable { selectedHex = hex }
@@ -333,8 +471,12 @@ private fun CreateStatusDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { if (caption.isNotBlank()) onPublish(caption, selectedHex) },
-                enabled = caption.isNotBlank()
+                onClick = {
+                    val finalCaption = previewText.ifBlank { caption.trim() }
+                    if (finalCaption.isNotBlank()) onPublish(finalCaption, selectedHex)
+                },
+                enabled = previewText.isNotBlank(),
+                modifier = Modifier.testTag("publish_status_button")
             ) { Text("نشر") }
         },
         dismissButton = {
@@ -409,6 +551,13 @@ private fun StatusStoryViewer(
     }
 }
 
+private enum class CallFilterOption(val label: String) {
+    ALL("الكل"),
+    VOICE("صوتية"),
+    VIDEO("فيديو"),
+    MISSED("فائتة")
+}
+
 @Composable
 fun CallsTabScreen(
     callLogsState: UiState<List<CallRecord>>,
@@ -417,6 +566,9 @@ fun CallsTabScreen(
     onStartCall: (peerId: String, peerName: String, callType: CallType) -> Unit
 ) {
     var showPickContactDialog by remember { mutableStateOf(false) }
+    var showCallLinkDialog by remember { mutableStateOf(false) }
+    var callQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(CallFilterOption.ALL) }
 
     Scaffold(
         floatingActionButton = {
@@ -434,11 +586,57 @@ fun CallsTabScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = innerPadding.calculateBottomPadding())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(Modifier.height(10.dp))
-            Text("سجل المكالمات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("سجل المكالمات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = { showCallLinkDialog = true },
+                    modifier = Modifier.testTag("create_call_link_button")
+                ) {
+                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("رابط مكالمة")
+                }
+            }
+
+            OutlinedTextField(
+                value = callQuery,
+                onValueChange = { callQuery = it },
+                placeholder = { Text("ابحث في سجل المكالمات...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (callQuery.isNotBlank()) {
+                        IconButton(onClick = { callQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("calls_search_input")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CallFilterOption.entries.forEach { option ->
+                    FilterChip(
+                        selected = activeFilter == option,
+                        onClick = { activeFilter = option },
+                        label = { Text(option.label) }
+                    )
+                }
+            }
 
             when (callLogsState) {
                 is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -446,10 +644,26 @@ fun CallsTabScreen(
                 }
                 is UiState.Error -> Text(callLogsState.message, color = MaterialTheme.colorScheme.error)
                 is UiState.Success -> {
-                    if (callLogsState.data.isEmpty()) {
+                    val filtered = callLogsState.data.filter { call ->
+                        val matchesType = when (activeFilter) {
+                            CallFilterOption.ALL -> true
+                            CallFilterOption.VOICE -> call.parsedCallType == CallType.VOICE
+                            CallFilterOption.VIDEO -> call.parsedCallType == CallType.VIDEO
+                            CallFilterOption.MISSED -> call.parsedDirection == CallDirection.MISSED
+                        }
+                        val q = callQuery.trim()
+                        val matchesQuery = q.isEmpty() || call.peerName.contains(q, ignoreCase = true)
+                        matchesType && matchesQuery
+                    }
+
+                    if (filtered.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "لا توجد مكالمات مسجلة بعد. ابدأ مكالمة صوتية أو مرئية من هنا أو من داخل أي دردشة.",
+                                text = if (callLogsState.data.isEmpty()) {
+                                    "لا توجد مكالمات مسجلة بعد. ابدأ مكالمة صوتية أو مرئية من هنا أو من داخل أي دردشة."
+                                } else {
+                                    "لا توجد مكالمات مطابقة للبحث أو الفلتر المحدد."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -460,7 +674,7 @@ fun CallsTabScreen(
                             contentPadding = PaddingValues(bottom = 84.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(callLogsState.data, key = { it.id }) { call ->
+                            items(filtered, key = { it.id }) { call ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     shape = RoundedCornerShape(16.dp),
@@ -474,7 +688,10 @@ fun CallsTabScreen(
                                             modifier = Modifier
                                                 .size(46.dp)
                                                 .clip(CircleShape)
-                                                .background(WasilEmerald),
+                                                .background(
+                                                    if (call.parsedDirection == CallDirection.MISSED) AlertRed.copy(alpha = 0.85f)
+                                                    else WasilEmerald
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(Icons.Default.Person, contentDescription = null, tint = Color.White)
@@ -484,18 +701,25 @@ fun CallsTabScreen(
                                             Text(call.peerName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(
-                                                    imageVector = if (call.parsedDirection == CallDirection.INCOMING)
-                                                        Icons.AutoMirrored.Filled.CallReceived
-                                                    else Icons.AutoMirrored.Filled.CallMade,
+                                                    imageVector = when (call.parsedDirection) {
+                                                        CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
+                                                        CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
+                                                        CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
+                                                    },
                                                     contentDescription = null,
                                                     tint = if (call.parsedDirection == CallDirection.MISSED) AlertRed else WasilEmerald,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
+                                                val dirLabel = when (call.parsedDirection) {
+                                                    CallDirection.INCOMING -> "واردة"
+                                                    CallDirection.OUTGOING -> "صادرة"
+                                                    CallDirection.MISSED -> "فائتة"
+                                                }
                                                 Text(
-                                                    text = "${formatTimestampShort(call.createdAt)} • ${call.durationSeconds}ث",
+                                                    text = "$dirLabel • ${formatTimestampShort(call.createdAt)} • ${call.durationSeconds}ث",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = if (call.parsedDirection == CallDirection.MISSED) AlertRed else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -559,6 +783,95 @@ fun CallsTabScreen(
             }
         )
     }
+
+    if (showCallLinkDialog) {
+        CallLinkGeneratorDialog(
+            onDismiss = { showCallLinkDialog = false },
+            onJoinNow = { linkCode, callType ->
+                showCallLinkDialog = false
+                onStartCall("room_$linkCode", "غرفة اجتماع $linkCode", callType)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CallLinkGeneratorDialog(
+    onDismiss: () -> Unit,
+    onJoinNow: (code: String, callType: CallType) -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var selectedType by remember { mutableStateOf(CallType.VIDEO) }
+    val roomCode = remember { UUID.randomUUID().toString().take(8).uppercase() }
+    val callUrl = "https://wasilchat.cloud/call/$roomCode"
+    var copied by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إنشاء رابط مكالمة قابل للمشاركة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "شارك هذا الرابط لدعوة فريقك أو أصدقائك إلى مكالمة مباشرة داخل WasilChat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedType == CallType.VIDEO,
+                        onClick = { selectedType = CallType.VIDEO },
+                        label = { Text("فيديو") },
+                        leadingIcon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = selectedType == CallType.VOICE,
+                        onClick = { selectedType = CallType.VOICE },
+                        label = { Text("صوت") },
+                        leadingIcon = { Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = callUrl,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(onClick = {
+                            clipboard.setText(AnnotatedString(callUrl))
+                            copied = true
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "نسخ رابط المكالمة")
+                        }
+                    }
+                }
+                if (copied) {
+                    Text(
+                        "تم نسخ الرابط بنجاح!",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WasilEmerald
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onJoinNow(roomCode, selectedType) }) {
+                Text("بدء الغرفة الآن")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إغلاق") }
+        }
+    )
 }
 
 @Composable

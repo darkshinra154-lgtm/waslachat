@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,12 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Verified
@@ -54,6 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -61,12 +68,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.UiState
+import com.example.data.model.AuditLogEntry
 import com.example.data.model.BroadcastAnnouncement
 import com.example.data.model.BroadcastPriority
 import com.example.data.model.Chat
+import com.example.data.model.ChatType
 import com.example.data.model.ModerationReport
 import com.example.data.model.PublicUser
 import com.example.data.model.ReportStatus
@@ -80,12 +90,14 @@ import com.example.ui.theme.WasilEmerald
 @Composable
 fun ControlPanelScreen(
     isAdminOperator: Boolean,
+    isLocalMode: Boolean,
     currentUserId: String,
     chatsState: UiState<List<Chat>>,
     publicUsersState: UiState<List<PublicUser>>,
     statusesState: UiState<List<StatusStory>>,
     broadcastsState: UiState<List<BroadcastAnnouncement>>,
     reportsState: UiState<List<ModerationReport>>,
+    auditLogs: List<AuditLogEntry>,
     serverConfigState: UiState<ServerNodeConfig>,
     moderationTestState: UiState<String>?,
     onSaveServerConfig: (ServerNodeConfig) -> Unit,
@@ -95,15 +107,17 @@ fun ControlPanelScreen(
     onToggleUserVerified: (PublicUser) -> Unit,
     onToggleUserBanned: (PublicUser) -> Unit,
     onUpdateOwnProfile: (name: String, about: String) -> Unit,
+    onExitLocalToSignIn: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
-    val sections = listOf("الخادم والمراقبة", "المستخدمون", "البث والقنوات", "الذكاء والرقابة")
+    val sections = listOf("الخادم والمراقبة", "المستخدمون", "البث والقنوات", "الذكاء والرقابة", "سجل العمليات")
+    val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Role & Server Status Banner
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            color = if (isLocalMode) AmberWarn.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -111,28 +125,47 @@ fun ControlPanelScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(
-                        imageVector = Icons.Default.AdminPanelSettings,
+                        imageVector = if (isLocalMode) Icons.Default.OfflineBolt else Icons.Default.AdminPanelSettings,
                         contentDescription = null,
-                        tint = WasilEmerald
+                        tint = if (isLocalMode) AmberWarn else WasilEmerald
                     )
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = if (isAdminOperator) "وضع المسؤول العام (Root Admin)" else "وضع مشغّل العقدة السحابية",
+                            text = when {
+                                isLocalMode -> "بيئة العمل المحلية (معزولة عن السحابة)"
+                                isAdminOperator -> "وضع المسؤول العام (Root Admin)"
+                                else -> "وضع مشغّل العقدة السحابية"
+                            },
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "متصل بـ Firestore Enterprise + Gemini AI",
+                            text = if (isLocalMode) "جميع المزايا تعمل محلياً • جاهز للربط بـ Google" else "متصل بـ Firestore Enterprise + Gemini AI",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                OutlinedButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
-                    Text("خروج")
+                Spacer(Modifier.width(8.dp))
+                if (isLocalMode) {
+                    Button(
+                        onClick = onExitLocalToSignIn,
+                        colors = ButtonDefaults.buttonColors(containerColor = WasilEmerald, contentColor = Color(0xFF002117)),
+                        modifier = Modifier.testTag("switch_to_cloud_button")
+                    ) {
+                        Text("ربط سحابي")
+                    }
+                } else {
+                    OutlinedButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
+                        Text("خروج")
+                    }
                 }
             }
         }
@@ -156,13 +189,17 @@ fun ControlPanelScreen(
 
         when (selectedSection) {
             0 -> ServerTelemetrySection(
-                chatsCount = (chatsState as? UiState.Success)?.data?.size ?: 0,
+                isLocalMode = isLocalMode,
+                chatsCount = chatsList.size,
+                aiChatsCount = chatsList.count { it.parsedChatType == ChatType.AI },
+                groupsCount = chatsList.count { it.parsedChatType == ChatType.GROUP },
                 usersCount = (publicUsersState as? UiState.Success)?.data?.size ?: 0,
                 statusesCount = (statusesState as? UiState.Success)?.data?.size ?: 0,
                 broadcastsCount = (broadcastsState as? UiState.Success)?.data?.size ?: 0,
                 openReportsCount = (reportsState as? UiState.Success)?.data?.count { it.parsedStatus == ReportStatus.OPEN } ?: 0,
                 serverConfigState = serverConfigState,
-                onSaveServerConfig = onSaveServerConfig
+                onSaveServerConfig = onSaveServerConfig,
+                onExitLocalToSignIn = onExitLocalToSignIn
             )
             1 -> UsersManagementSection(
                 currentUserId = currentUserId,
@@ -185,19 +222,24 @@ fun ControlPanelScreen(
                 onTestAiModeration = onTestAiModeration,
                 onUpdateReportStatus = onUpdateReportStatus
             )
+            4 -> AuditLogSection(auditLogs = auditLogs)
         }
     }
 }
 
 @Composable
 private fun ServerTelemetrySection(
+    isLocalMode: Boolean,
     chatsCount: Int,
+    aiChatsCount: Int,
+    groupsCount: Int,
     usersCount: Int,
     statusesCount: Int,
     broadcastsCount: Int,
     openReportsCount: Int,
     serverConfigState: UiState<ServerNodeConfig>,
-    onSaveServerConfig: (ServerNodeConfig) -> Unit
+    onSaveServerConfig: (ServerNodeConfig) -> Unit,
+    onExitLocalToSignIn: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -252,6 +294,55 @@ private fun ServerTelemetrySection(
                     tint = if (openReportsCount > 0) AlertRed else WasilEmerald,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Visual Analytics Bar Chart
+        item {
+            AnalyticsBarChartCard(
+                bars = listOf(
+                    AnalyticsBar("محادثات", chatsCount, WasilEmerald),
+                    AnalyticsBar("ذكاء AI", aiChatsCount, AiAccent),
+                    AnalyticsBar("مجموعات", groupsCount, Color(0xFF0EA5E9)),
+                    AnalyticsBar("حالات", statusesCount, Color(0xFF14B8A6)),
+                    AnalyticsBar("بث", broadcastsCount, AmberWarn),
+                    AnalyticsBar("بلاغات", openReportsCount, AlertRed)
+                )
+            )
+        }
+
+        // Connection Diagnostics Card
+        item {
+            Surface(
+                color = if (isLocalMode) AmberWarn.copy(alpha = 0.12f) else WasilEmerald.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isLocalMode) Icons.Default.OfflineBolt else Icons.Default.CloudDone,
+                            contentDescription = null,
+                            tint = if (isLocalMode) AmberWarn else WasilEmerald
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isLocalMode) "تشخيص الاتصال: وضع محلي معزول" else "تشخيص الاتصال: مزامنة سحابية نشطة",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "معرف قاعدة البيانات: $dbId",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isLocalMode) {
+                        OutlinedButton(onClick = onExitLocalToSignIn) {
+                            Text("تسجيل الدخول بـ Google لتفعيل المزامنة السحابية")
+                        }
+                    }
+                }
             }
         }
 
@@ -721,6 +812,140 @@ private fun AiAndModerationSection(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class AnalyticsBar(
+    val label: String,
+    val count: Int,
+    val color: Color
+)
+
+@Composable
+private fun AnalyticsBarChartCard(bars: List<AnalyticsBar>) {
+    val maxVal = (bars.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1)
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.BarChart, contentDescription = null, tint = WasilEmerald)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "مؤشرات نشاط المنصة المباشرة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+            ) {
+                val count = bars.size.coerceAtLeast(1)
+                val slotWidth = size.width / count
+                val barWidth = (slotWidth * 0.52f).coerceAtLeast(12f)
+                val maxHeight = size.height - 12f
+                bars.forEachIndexed { idx, bar ->
+                    val ratio = (bar.count.toFloat() / maxVal.toFloat()).coerceIn(0.08f, 1f)
+                    val barHeight = maxHeight * ratio
+                    val x = idx * slotWidth + (slotWidth - barWidth) / 2f
+                    val y = size.height - barHeight
+                    // Track background
+                    drawRoundRect(
+                        color = Color.Gray.copy(alpha = 0.16f),
+                        topLeft = Offset(x, 0f),
+                        size = Size(barWidth, size.height),
+                        cornerRadius = CornerRadius(10f, 10f)
+                    )
+                    // Value bar
+                    drawRoundRect(
+                        color = bar.color,
+                        topLeft = Offset(x, y),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(10f, 10f)
+                    )
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                bars.forEach { bar ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = bar.count.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = bar.color
+                        )
+                        Text(
+                            text = bar.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuditLogSection(auditLogs: List<AuditLogEntry>) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.History, contentDescription = null, tint = WasilEmerald)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "سجل العمليات والأحداث (${auditLogs.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        if (auditLogs.isEmpty()) {
+            item {
+                Text(
+                    "لا توجد عمليات مسجلة حتى الآن.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(auditLogs, key = { it.id }) { entry ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(2.dp))
+                            Text(entry.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(entry.timeLabel, style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
                     }
                 }
             }

@@ -11,7 +11,7 @@ inline fun <reified T : Enum<T>> safeEnum(raw: String, default: T): T =
 
 enum class ChatType { DIRECT, GROUP, AI }
 enum class SenderRole { USER, AI, SYSTEM }
-enum class MessageType { TEXT, IMAGE, VOICE, SYSTEM }
+enum class MessageType { TEXT, IMAGE, VOICE, POLL, SYSTEM }
 enum class MessageStatus { SENT, DELIVERED, READ }
 enum class CallType { VOICE, VIDEO }
 enum class CallDirection { OUTGOING, INCOMING, MISSED }
@@ -172,3 +172,48 @@ data class ServerNodeConfig(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+data class PollState(
+    val question: String,
+    val options: List<String>,
+    val votesByOption: Map<Int, Int> = emptyMap(),
+    val userSelectedIndex: Int? = null
+)
+
+data class AuditLogEntry(
+    val id: String,
+    val title: String,
+    val detail: String,
+    val timeLabel: String
+)
+
+data class DisappearingDuration(val label: String, val hours: Int) {
+    companion object {
+        val OFF = DisappearingDuration("معطّل", 0)
+        val H24 = DisappearingDuration("24 ساعة", 24)
+        val D7 = DisappearingDuration("7 أيام", 168)
+        val ALL = listOf(OFF, H24, D7)
+    }
+}
+
+object PollCodec {
+    private const val PREFIX = "[POLL]|"
+
+    fun encode(question: String, options: List<String>): String {
+        val cleanQ = question.replace("|", " ").trim()
+        val cleanOpts = options.map { it.replace("|", " ").trim() }.filter { it.isNotBlank() }.take(5)
+        return "$PREFIX$cleanQ|${cleanOpts.joinToString("|")}"
+    }
+
+    fun isPollText(text: String): Boolean = text.startsWith(PREFIX)
+
+    fun decode(text: String): PollState? {
+        if (!isPollText(text)) return null
+        val parts = text.removePrefix(PREFIX).split("|").filter { it.isNotBlank() }
+        if (parts.size < 3) return null
+        return PollState(
+            question = parts.first(),
+            options = parts.drop(1)
+        )
+    }
+}

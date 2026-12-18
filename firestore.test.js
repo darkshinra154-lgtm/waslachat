@@ -226,6 +226,23 @@ test("Chats and messages: member-scoped queries, parent existence check, and tim
     })
   );
 
+  // Send interactive POLL message inside existing chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_poll").set({
+      chatId: "chat_ab",
+      authorUid: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "USER",
+      text: "[POLL]|Best time?|Morning|Evening",
+      messageType: "POLL",
+      voiceDurationSec: 0,
+      status: "DELIVERED",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
   // Reject future tampered timestamp
   await assertFails(
     aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_future").set({
