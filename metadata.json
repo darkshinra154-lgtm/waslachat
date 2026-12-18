@@ -1,0 +1,6 @@
+{
+  "name": "WasilChat",
+  "description": "Smart real-time messaging platform with AI chat assistance, statuses, calls, and an integrated server control dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

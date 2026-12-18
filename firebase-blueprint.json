@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Public directory entry for discovering contacts without exposing PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Display name visible in chats." },
+        "about": { "type": "string", "description": "Status bio text." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "online": { "type": "boolean", "description": "Online presence flag." },
+        "verified": { "type": "boolean", "description": "Admin-assigned verified badge." },
+        "banned": { "type": "boolean", "description": "Admin moderation ban flag." },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "displayName", "about", "online", "verified", "banned", "lastSeen", "createdAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Private user account settings and PII isolated per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "User email address (PII)." },
+        "phoneLabel": { "type": "string", "description": "Optional user handle or phone label." },
+        "preferredLanguage": { "type": "string", "enum": ["ar", "en"], "description": "UI language preference." },
+        "aiAssistantEnabled": { "type": "boolean", "description": "Whether Gemini AI assistant is active." },
+        "smartRepliesEnabled": { "type": "boolean", "description": "Whether smart reply suggestions are enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "displayName", "email", "preferredLanguage", "aiAssistantEnabled", "smartRepliesEnabled", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Direct, group, or smart AI conversation thread.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Chat or group title." },
+        "chatType": { "type": "string", "enum": ["DIRECT", "GROUP", "AI"], "description": "Conversation category." },
+        "memberUids": { "type": "array", "description": "Bounded list of participant UIDs (max 20)." },
+        "peerName": { "type": "string", "description": "Primary peer or assistant display label." },
+        "createdBy": { "type": "string", "description": "UID of chat creator." },
+        "lastMessageText": { "type": "string", "description": "Preview of the latest message." },
+        "lastMessageSenderId": { "type": "string", "description": "UID of the sender of the latest message." },
+        "pinned": { "type": "boolean", "description": "Whether chat is pinned to top." },
+        "muted": { "type": "boolean", "description": "Whether notifications are muted." },
+        "unreadCount": { "type": "integer", "description": "Number of unread messages." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["title", "chatType", "memberUids", "peerName", "createdBy", "lastMessageText", "lastMessageSenderId", "pinned", "muted", "unreadCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a chat with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Parent chat document ID." },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of the writer." },
+        "senderName": { "type": "string", "description": "Display name shown on bubble." },
+        "senderRole": { "type": "string", "enum": ["USER", "AI", "SYSTEM"], "description": "Origin role of the message." },
+        "text": { "type": "string", "description": "Message body text." },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "SYSTEM"], "description": "Media type of the message." },
+        "mediaPreview": { "type": "string", "description": "Optional image URI or caption." },
+        "voiceDurationSec": { "type": "integer", "description": "Voice note duration in seconds." },
+        "replyToText": { "type": "string", "description": "Optional quoted message snippet." },
+        "reaction": { "type": "string", "description": "Optional emoji reaction." },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"], "description": "Delivery receipt status." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent chat." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["chatId", "authorUid", "senderName", "senderRole", "text", "messageType", "voiceDurationSec", "status", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StatusStory": {
+      "title": "StatusStory",
+      "description": "WhatsApp-style ephemeral status update.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Author UID." },
+        "authorName": { "type": "string", "description": "Author display name." },
+        "caption": { "type": "string", "description": "Status story text." },
+        "bgColorHex": { "type": "string", "description": "Hex background color for story card." },
+        "active": { "type": "boolean", "description": "Whether status is active." },
+        "viewCount": { "type": "integer", "description": "View counter." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "authorName", "caption", "bgColorHex", "active", "viewCount", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Voice or video call log entry scoped to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "peerId": { "type": "string", "description": "Contact or chat identifier." },
+        "peerName": { "type": "string", "description": "Contact display name." },
+        "callType": { "type": "string", "enum": ["VOICE", "VIDEO"], "description": "Voice or video call." },
+        "direction": { "type": "string", "enum": ["OUTGOING", "INCOMING", "MISSED"], "description": "Call direction." },
+        "durationSeconds": { "type": "integer", "description": "Duration in seconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." }
+      },
+      "required": ["userId", "peerId", "peerName", "callType", "direction", "durationSeconds", "createdAt"]
+    },
+    "BroadcastAnnouncement": {
+      "title": "BroadcastAnnouncement",
+      "description": "Official channel announcement or server broadcast pushed from control panel.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "description": "UID of the publisher." },
+        "channelName": { "type": "string", "description": "Channel or server node name." },
+        "title": { "type": "string", "description": "Announcement headline." },
+        "body": { "type": "string", "description": "Announcement body." },
+        "priority": { "type": "string", "enum": ["INFO", "ALERT", "UPDATE"], "description": "Priority tag." },
+        "published": { "type": "boolean", "description": "Whether announcement is live." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["authorUid", "channelName", "title", "body", "priority", "published", "createdAt", "updatedAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Moderation ticket or flagged message report managed in the control panel.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "description": "UID of reporter." },
+        "targetChatId": { "type": "string", "description": "Flagged chat ID." },
+        "reason": { "type": "string", "description": "Report description." },
+        "severity": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"], "description": "Severity classification." },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"], "description": "Ticket lifecycle state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["reporterUid", "targetChatId", "reason", "severity", "status", "createdAt", "updatedAt"]
+    },
+    "ServerNodeConfig": {
+      "title": "ServerNodeConfig",
+      "description": "Control panel configuration for AI persona, moderation keywords, and server flags.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner operator UID." },
+        "nodeName": { "type": "string", "description": "Server node display name." },
+        "aiPersona": { "type": "string", "description": "System instruction for Wasil AI." },
+        "smartRepliesEnabled": { "type": "boolean", "description": "Toggle smart reply generation." },
+        "autoTranslateEnabled": { "type": "boolean", "description": "Toggle auto-translation badge." },
+        "targetLanguage": { "type": "string", "description": "Preferred translation target language." },
+        "moderationKeywords": { "type": "string", "description": "Comma-separated auto-moderation filters." },
+        "maintenanceMode": { "type": "boolean", "description": "Server maintenance simulation flag." },
+        "webhookEndpoint": { "type": "string", "description": "Configured webhook URL string." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "nodeName", "aiPersona", "smartRepliesEnabled", "autoTranslateEnabled", "targetLanguage", "moderationKeywords", "maintenanceMode", "webhookEndpoint", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUser" },
+      "description": "Public directory of active users for chat discovery."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Private user account settings and PII."
+    },
+    "/users/{userId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "User call log history."
+    },
+    "/users/{userId}/server_config/{configId}": {
+      "schema": { "$ref": "#/entities/ServerNodeConfig" },
+      "description": "Server and AI control panel configuration per operator."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Conversations shared between memberUids."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a conversation with denormalized memberUids."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusStory" },
+      "description": "Active WhatsApp-style status stories."
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/BroadcastAnnouncement" },
+      "description": "Server-wide broadcast channel announcements."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Moderation reports and security review tickets."
+    }
+  }
+}
