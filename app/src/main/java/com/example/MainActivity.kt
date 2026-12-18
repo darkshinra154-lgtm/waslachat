@@ -73,10 +73,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.UiState
 import com.example.core.authStateFlow
+import android.content.Intent
+import android.net.Uri
 import com.example.core.configureAppCheck
 import com.example.core.signOut
 import com.example.data.model.Chat
 import com.example.data.model.DisappearingDuration
+import com.example.data.repository.ServerAuthSession
 import com.example.data.repository.WasilAiRepository
 import com.example.data.repository.WasilFirestoreRepository
 import com.example.ui.screens.ActiveCallOverlay
@@ -143,14 +146,44 @@ fun AppContent(
 ) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     var localSession by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var serverSession by remember { mutableStateOf<ServerAuthSession?>(null) }
 
     LaunchedEffect(currentUser) {
         if (currentUser != null) {
             localSession = null
+            serverSession = null
         }
     }
 
     when {
+        serverSession != null -> {
+            val session = serverSession!!
+            val sessionKey = "srv_${session.userId}_${session.baseUrl}"
+            key(sessionKey) {
+                val viewModel: WasilViewModel = viewModel(
+                    key = sessionKey,
+                    factory = viewModelFactory {
+                        initializer {
+                            WasilViewModel(
+                                firestoreRepo = null,
+                                aiRepo = WasilAiRepository(),
+                                currentUserId = session.userId,
+                                auth = null,
+                                isLocalMode = false,
+                                serverSession = session
+                            )
+                        }
+                    }
+                )
+                WasilMainShell(
+                    currentUserId = session.userId,
+                    viewModel = viewModel,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = onToggleTheme,
+                    onExitLocalMode = { serverSession = null }
+                )
+            }
+        }
         currentUser != null -> {
             val uid = currentUser!!.uid
             key(uid) {
@@ -216,6 +249,9 @@ fun AppContent(
                 onAuthSuccess = { },
                 onEnterLocalMode = { name, handle ->
                     localSession = name to handle
+                },
+                onEnterServerMode = { session ->
+                    serverSession = session
                 }
             )
         }
@@ -384,7 +420,39 @@ private fun WasilMainShell(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (viewModel.isLocalMode) {
+                    if (viewModel.isServerMode) {
+                        val baseUrl = viewModel.serverSession?.baseUrl.orEmpty()
+                        Surface(
+                            color = WasilEmerald.copy(alpha = 0.16f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "متصل بخادم Node.js + قاعدة JSON",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) {
+                                    TextButton(onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl)))
+                                        }
+                                    }) {
+                                        Text("فتح الموقع", color = WasilEmerald)
+                                    }
+                                }
+                                TextButton(onClick = onExitLocalMode) {
+                                    Text("خروج")
+                                }
+                            }
+                        }
+                    } else if (viewModel.isLocalMode) {
                         Surface(
                             color = AmberWarn.copy(alpha = 0.16f),
                             modifier = Modifier.fillMaxWidth()
@@ -539,6 +607,7 @@ private fun WasilMainShell(
                                 MainTab.CONTROL -> ControlPanelScreen(
                                     isAdminOperator = viewModel.isAdminOperator,
                                     isLocalMode = viewModel.isLocalMode,
+                                    serverBaseUrl = viewModel.serverSession?.baseUrl,
                                     currentUserId = currentUserId,
                                     chatsState = chatsState,
                                     publicUsersState = publicUsersState,
@@ -557,7 +626,7 @@ private fun WasilMainShell(
                                     onUpdateOwnProfile = { n, a -> viewModel.updateProfile(n, a) },
                                     onExitLocalToSignIn = onExitLocalMode,
                                     onSignOut = {
-                                        if (viewModel.isLocalMode) {
+                                        if (viewModel.isLocalMode || viewModel.isServerMode) {
                                             onExitLocalMode()
                                         } else {
                                             signOut(credentialManager, scope)

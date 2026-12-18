@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>لوحة تحكم خادم WasilChat</title>
+  <style>
+    :root {
+      --bg: #071316;
+      --surface: #0f2126;
+      --surface-2: #142c33;
+      --border: rgba(255,255,255,0.09);
+      --text: #ecf7f4;
+      --muted: #93b0aa;
+      --emerald: #10b981;
+      --emerald-dark: #002b1d;
+      --accent: #6366f1;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: radial-gradient(circle at top right, #0e332b, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .hidden { display: none !important; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 20px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+    }
+    .auth-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .auth-box { width: 100%; max-width: 440px; }
+    h1, h2, h3 { margin: 0 0 8px 0; }
+    p.muted { color: var(--muted); font-size: 14px; margin: 0 0 14px 0; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+    input, textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 76px; }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: var(--emerald); color: var(--emerald-dark); }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-danger { background: rgba(239,68,68,0.18); color: #fecaca; border: 1px solid rgba(239,68,68,0.4); }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .btn-block { width: 100%; margin-top: 14px; padding: 12px; }
+    .error { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4); color: #fecaca; padding: 10px; border-radius: 12px; font-size: 13px; margin-bottom: 10px; }
+    .toast { position: fixed; bottom: 18px; left: 18px; background: var(--emerald); color: var(--emerald-dark); padding: 10px 16px; border-radius: 12px; font-weight: 700; box-shadow: 0 10px 28px rgba(0,0,0,0.4); z-index: 50; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center;
+      background: rgba(15,33,38,0.9); border-bottom: 1px solid var(--border); padding: 14px 20px; position: sticky; top: 0; backdrop-filter: blur(10px); z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; color: var(--emerald); }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+    .tab { background: var(--surface); color: var(--muted); border: 1px solid var(--border); padding: 8px 14px; border-radius: 12px; }
+    .tab.active { background: var(--emerald); color: var(--emerald-dark); border-color: var(--emerald); }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .metric-val { font-size: 28px; font-weight: 800; margin-top: 6px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+    .b-info { background: rgba(16,185,129,0.2); color: #6ee7b7; }
+    .b-warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .b-danger { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .chart { display: flex; align-items: flex-end; gap: 12px; height: 150px; padding-top: 18px; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+    .bar { width: 100%; max-width: 52px; border-radius: 8px 8px 2px 2px; min-height: 8px; transition: height 0.25s; }
+    .chat-layout { display: grid; grid-template-columns: 280px 1fr; gap: 14px; }
+    .msg-list { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 6px; }
+    .msg { padding: 9px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); max-width: 85%; }
+    .msg.mine { align-self: flex-start; background: #0d3b2e; border-color: rgba(16,185,129,0.35); }
+    @media (max-width: 760px) { .chat-layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <!-- Auth View -->
+  <div id="authView" class="auth-wrap">
+    <div class="card auth-box">
+      <h2 id="authTitle">لوحة تحكم WasilChat</h2>
+      <p id="authSubtitle" class="muted">متصل مباشرة بقاعدة بيانات JSON (data/db.json) على خادم Node.js</p>
+      <div id="authError" class="error hidden"></div>
+      <div id="setupFields" class="hidden">
+        <label>اسم المسؤول العام</label>
+        <input id="setupName" placeholder="مثال: أحمد علي" />
+      </div>
+      <label>البريد الإلكتروني أو اسم المستخدم</label>
+      <input id="authEmail" placeholder="admin@wasilchat.local" />
+      <label>كلمة المرور</label>
+      <input id="authPassword" type="password" placeholder="••••••" />
+      <button id="authSubmitBtn" class="btn-primary btn-block">تسجيل الدخول</button>
+    </div>
+  </div>
+
+  <!-- Dashboard View -->
+  <div id="dashView" class="hidden">
+    <div class="topbar">
+      <div class="brand">
+        <span>WasilChat Node.js Control Panel</span>
+        <span id="roleBadge" class="badge b-info">ADMIN</span>
+      </div>
+      <div class="row">
+        <button id="refreshBtn" class="btn-outline">تحديث البيانات</button>
+        <button id="exportBtn" class="btn-accent">تصدير db.json</button>
+        <button id="logoutBtn" class="btn-danger">خروج</button>
+      </div>
+    </div>
+
+    <div class="container">
+      <div class="tabs">
+        <button class="tab active" data-tab="overview">نظرة عامة وإحصائيات</button>
+        <button class="tab" data-tab="chats">الدردشات والرسائل</button>
+        <button class="tab" data-tab="users">المستخدمون</button>
+        <button class="tab" data-tab="broadcasts">البث والقنوات</button>
+        <button class="tab" data-tab="reports">البلاغات والرقابة</button>
+        <button class="tab" data-tab="settings">إعدادات الخادم</button>
+        <button class="tab" data-tab="audit">سجل العمليات</button>
+      </div>
+
+      <!-- Overview -->
+      <section id="tab-overview">
+        <div class="grid-4" id="metricsGrid"></div>
+        <div class="card">
+          <h3>مؤشرات نشاط الخادم المباشرة</h3>
+          <div class="chart" id="analyticsChart"></div>
+        </div>
+      </section>
+
+      <!-- Chats -->
+      <section id="tab-chats" class="hidden">
+        <div class="chat-layout">
+          <div class="card">
+            <h3>المحادثات</h3>
+            <div class="list" id="chatsList"></div>
+          </div>
+          <div class="card">
+            <h3 id="activeChatTitle">اختر محادثة</h3>
+            <div class="msg-list" id="chatMessages"></div>
+            <div class="row">
+              <input id="chatMsgInput" placeholder="اكتب رسالة من لوحة التحكم..." style="flex:1" />
+              <button id="sendChatMsgBtn" class="btn-primary">إرسال</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Users -->
+      <section id="tab-users" class="hidden">
+        <div class="card">
+          <h3>إدارة المستخدمين</h3>
+          <div class="list" id="usersList"></div>
+        </div>
+      </section>
+
+      <!-- Broadcasts -->
+      <section id="tab-broadcasts" class="hidden">
+        <div class="card" style="margin-bottom:14px">
+          <h3>نشر إعلان / بث رسمي جديد</h3>
+          <div class="row">
+            <div style="flex:1;min-width:180px">
+              <label>اسم القناة</label>
+              <input id="bcChannel" value="قناة Wasil الرسمية" />
+            </div>
+            <div style="min-width:150px">
+              <label>الأولوية</label>
+              <select id="bcPriority">
+                <option value="INFO">معلومات (INFO)</option>
+                <option value="UPDATE">تحديث (UPDATE)</option>
+                <option value="ALERT">تنبيه عاجل (ALERT)</option>
+              </select>
+            </div>
+          </div>
+          <label>عنوان البث</label>
+          <input id="bcTitle" placeholder="عنوان الإعلان" />
+          <label>نص الإعلان</label>
+          <textarea id="bcBody" placeholder="اكتب محتوى البث الذي سيظهر في تطبيق الأندرويد..."></textarea>
+          <button id="publishBcBtn" class="btn-primary" style="margin-top:10px">نشر البث الآن</button>
+        </div>
+        <div class="card">
+          <h3>الإعلانات المنشورة</h3>
+          <div class="list" id="broadcastsList"></div>
+        </div>
+      </section>
+
+      <!-- Reports -->
+      <section id="tab-reports" class="hidden">
+        <div class="card">
+          <h3>تذاكر البلاغات والرقابة</h3>
+          <div class="list" id="reportsList"></div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="tab-settings" class="hidden">
+        <div class="card">
+          <h3>إعدادات خادم WasilChat والرقابة</h3>
+          <label>اسم عقدة الخادم</label>
+          <input id="cfgNodeName" />
+          <label>شخصية المساعد الذكي (AI Persona)</label>
+          <textarea id="cfgPersona"></textarea>
+          <label>كلمات الحظر التلقائي (مفصولة بفاصلة)</label>
+          <input id="cfgKeywords" />
+          <label>رابط Webhook</label>
+          <input id="cfgWebhook" />
+          <div class="row" style="margin-top:12px">
+            <label style="display:flex;align-items:center;gap:8px;margin:0">
+              <input id="cfgMaintenance" type="checkbox" style="width:auto" /> وضع الصيانة
+            </label>
+          </div>
+          <button id="saveCfgBtn" class="btn-primary" style="margin-top:14px">حفظ الإعدادات</button>
+        </div>
+      </section>
+
+      <!-- Audit -->
+      <section id="tab-audit" class="hidden">
+        <div class="card">
+          <h3>سجل العمليات المباشر</h3>
+          <div class="list" id="auditList"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    'use strict';
+
+    // Session token held strictly in memory (never stored in localStorage/sessionStorage)
+    let authToken = null;
+    let currentUser = null;
+    let needsAdminSetup = false;
+    let appState = null;
+    let selectedChatId = null;
+    let pollHandle = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, attrs = {}, children = []) {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'class') node.className = v;
+        else if (k === 'text') node.textContent = v;
+        else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+        else node.setAttribute(k, v);
+      }
+      for (const c of children) {
+        if (c != null) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+      }
+      return node;
+    }
+
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    async function api(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (options.body) headers['Content-Type'] = 'application/json';
+      if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+      const res = await fetch(path, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'فشل الطلب');
+      return data;
+    }
+
+    async function initAuthScreen() {
+      try {
+        const status = await api('/api/auth/status');
+        needsAdminSetup = Boolean(status.needsAdminSetup);
+        if (needsAdminSetup) {
+          $('authTitle').textContent = 'الإعداد الأول لحساب المسؤول';
+          $('authSubtitle').textContent = 'أنشئ حساب المسؤول العام الآن لحماية لوحة التحكم وقاعدة بيانات db.json';
+          $('setupFields').classList.remove('hidden');
+          $('authSubmitBtn').textContent = 'إنشاء حساب المسؤول والدخول';
+        }
+      } catch (e) {
+        showAuthError(e.message);
+      }
+    }
+
+    function showAuthError(msg) {
+      const box = $('authError');
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    }
+
+    $('authSubmitBtn').addEventListener('click', async () => {
+      $('authError').classList.add('hidden');
+      try {
+        const email = $('authEmail').value.trim();
+        const password = $('authPassword').value;
+        const path = needsAdminSetup ? '/api/auth/setup-admin' : '/api/auth/login';
+        const payload = needsAdminSetup
+          ? { displayName: $('setupName').value.trim() || 'مدير النظام', email, password }
+          : { identifier: email, password };
+        const res = await api(path, { method: 'POST', body: JSON.stringify(payload) });
+        authToken = res.token;
+        currentUser = res.user;
+        $('authView').classList.add('hidden');
+        $('dashView').classList.remove('hidden');
+        $('roleBadge').textContent = currentUser.role || 'USER';
+        await loadBootstrap();
+        if (pollHandle) clearInterval(pollHandle);
+        pollHandle = setInterval(loadBootstrap, 4000);
+      } catch (e) {
+        showAuthError(e.message);
+      }
+    });
+
+    $('logoutBtn').addEventListener('click', () => {
+      authToken = null;
+      currentUser = null;
+      if (pollHandle) clearInterval(pollHandle);
+      $('dashView').classList.add('hidden');
+      $('authView').classList.remove('hidden');
+    });
+
+    $('refreshBtn').addEventListener('click', () => loadBootstrap(true));
+
+    $('exportBtn').addEventListener('click', async () => {
+      if (!authToken) return;
+      try {
+        const res = await fetch('/api/admin/export', {
+          headers: { Authorization: 'Bearer ' + authToken },
+        });
+        if (!res.ok) throw new Error('التصدير متاح للمسؤول العام فقط');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = el('a', { href: url, download: 'wasilchat-backup.json' });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('تم تحميل نسخة db.json الاحتياطية');
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.getAttribute('data-tab');
+        document.querySelectorAll('[id^="tab-"]').forEach((sec) => sec.classList.add('hidden'));
+        $('tab-' + target).classList.remove('hidden');
+      });
+    });
+
+    async function loadBootstrap(notify = false) {
+      if (!authToken) return;
+      try {
+        appState = await api('/api/bootstrap');
+        renderAll();
+        if (notify) showToast('تم تحديث البيانات من الخادم');
+      } catch (e) {
+        console.warn(e);
+      }
+    }
+
+    function renderAll() {
+      if (!appState) return;
+      const totalMsgs = Object.values(appState.messages || {}).reduce((acc, arr) => acc + arr.length, 0);
+      const openReports = (appState.reports || []).filter((r) => r.status === 'OPEN').length;
+
+      // Metrics
+      const metrics = [
+        ['المستخدمون', appState.users.length],
+        ['المحادثات', appState.chats.length],
+        ['إجمالي الرسائل', totalMsgs],
+        ['الإعلانات والبث', appState.broadcasts.length],
+        ['الحالات النشطة', appState.statuses.length],
+        ['بلاغات مفتوحة', openReports],
+      ];
+      const mg = $('metricsGrid');
+      mg.replaceChildren(...metrics.map(([label, val]) =>
+        el('div', { class: 'card' }, [
+          el('div', { class: 'muted', text: label }),
+          el('div', { class: 'metric-val', text: String(val) }),
+        ])
+      ));
+
+      // Chart
+      const chartData = [
+        ['مستخدمون', appState.users.length, '#10b981'],
+        ['محادثات', appState.chats.length, '#6366f1'],
+        ['رسائل', totalMsgs, '#0ea5e9'],
+        ['حالات', appState.statuses.length, '#14b8a6'],
+        ['بث', appState.broadcasts.length, '#f59e0b'],
+        ['بلاغات', openReports, '#ef4444'],
+      ];
+      const maxVal = Math.max(1, ...chartData.map((d) => d[1]));
+      $('analyticsChart').replaceChildren(...chartData.map(([lbl, val, color]) => {
+        const pct = Math.max(8, Math.round((val / maxVal) * 100));
+        const bar = el('div', { class: 'bar' });
+        bar.style.height = pct + '%';
+        bar.style.background = color;
+        return el('div', { class: 'bar-col' }, [
+          el('span', { text: String(val) }),
+          bar,
+          el('span', { class: 'muted', text: lbl }),
+        ]);
+      }));
+
+      // Chats
+      if (!selectedChatId && appState.chats.length > 0) selectedChatId = appState.chats[0].id;
+      $('chatsList').replaceChildren(...appState.chats.map((c) =>
+        el('div', {
+          class: 'item',
+          onclick: () => { selectedChatId = c.id; renderMessages(); },
+        }, [
+          el('div', { class: 'row-between' }, [
+            el('strong', { text: c.title }),
+            el('span', { class: 'badge b-info', text: c.chatType }),
+          ]),
+          el('div', { class: 'muted', text: c.lastMessageText || '' }),
+        ])
+      ));
+      renderMessages();
+
+      // Users
+      $('usersList').replaceChildren(...appState.users.map((u) =>
+        el('div', { class: 'item row-between' }, [
+          el('div', {}, [
+            el('strong', { text: u.displayName + (u.verified ? ' ✓' : '') }),
+            el('div', { class: 'muted', text: `${u.email} • ${u.role}` }),
+          ]),
+          currentUser.role === 'ADMIN' && u.userId !== currentUser.userId
+            ? el('div', { class: 'row' }, [
+                el('button', {
+                  class: 'btn-outline',
+                  text: u.verified ? 'إلغاء توثيق' : 'توثيق',
+                  onclick: async () => {
+                    await api(`/api/users/${u.userId}/flags`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ verified: !u.verified }),
+                    });
+                    loadBootstrap(true);
+                  },
+                }),
+                el('button', {
+                  class: u.banned ? 'btn-primary' : 'btn-danger',
+                  text: u.banned ? 'فك حظر' : 'حظر',
+                  onclick: async () => {
+                    await api(`/api/users/${u.userId}/flags`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ banned: !u.banned }),
+                    });
+                    loadBootstrap(true);
+                  },
+                }),
+              ])
+            : el('span', { class: 'badge b-info', text: u.banned ? 'محظور' : 'نشط' }),
+        ])
+      ));
+
+      // Broadcasts
+      $('broadcastsList').replaceChildren(...appState.broadcasts.map((b) =>
+        el('div', { class: 'item row-between' }, [
+          el('div', {}, [
+            el('span', {
+              class: 'badge ' + (b.priority === 'ALERT' ? 'b-danger' : b.priority === 'UPDATE' ? 'b-warn' : 'b-info'),
+              text: `${b.channelName} • ${b.priority}`,
+            }),
+            el('div', { style: 'font-weight:700;margin-top:6px', text: b.title }),
+            el('div', { class: 'muted', text: b.body }),
+          ]),
+          currentUser.role === 'ADMIN'
+            ? el('button', {
+                class: 'btn-danger',
+                text: 'حذف',
+                onclick: async () => {
+                  await api(`/api/broadcasts/${b.id}`, { method: 'DELETE' });
+                  loadBootstrap(true);
+                },
+              })
+            : null,
+        ])
+      ));
+
+      // Reports
+      $('reportsList').replaceChildren(...appState.reports.map((r) =>
+        el('div', { class: 'item row-between' }, [
+          el('div', {}, [
+            el('span', { class: 'badge b-warn', text: `${r.severity} • ${r.status}` }),
+            el('div', { style: 'margin-top:6px', text: r.reason }),
+          ]),
+          currentUser.role === 'ADMIN' && r.status === 'OPEN'
+            ? el('div', { class: 'row' }, [
+                el('button', {
+                  class: 'btn-primary',
+                  text: 'اعتماد الحل',
+                  onclick: async () => {
+                    await api(`/api/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'RESOLVED' }) });
+                    loadBootstrap(true);
+                  },
+                }),
+                el('button', {
+                  class: 'btn-outline',
+                  text: 'رفض',
+                  onclick: async () => {
+                    await api(`/api/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'DISMISSED' }) });
+                    loadBootstrap(true);
+                  },
+                }),
+              ])
+            : null,
+        ])
+      ));
+
+      // Settings (only overwrite if not currently editing)
+      if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        $('cfgNodeName').value = appState.config.nodeName || '';
+        $('cfgPersona').value = appState.config.aiPersona || '';
+        $('cfgKeywords').value = appState.config.moderationKeywords || '';
+        $('cfgWebhook').value = appState.config.webhookEndpoint || '';
+        $('cfgMaintenance').checked = Boolean(appState.config.maintenanceMode);
+      }
+
+      // Audit logs
+      $('auditList').replaceChildren(...(appState.auditLogs || []).map((a) =>
+        el('div', { class: 'item row-between' }, [
+          el('div', {}, [
+            el('strong', { text: a.title }),
+            el('div', { class: 'muted', text: a.detail }),
+          ]),
+          el('span', { class: 'badge b-info', text: a.timeLabel }),
+        ])
+      ));
+    }
+
+    function renderMessages() {
+      const chat = (appState?.chats || []).find((c) => c.id === selectedChatId);
+      $('activeChatTitle').textContent = chat ? chat.title : 'اختر محادثة';
+      const msgs = (appState?.messages && selectedChatId) ? (appState.messages[selectedChatId] || []) : [];
+      $('chatMessages').replaceChildren(...msgs.map((m) =>
+        el('div', { class: 'msg' + (m.authorUid === currentUser?.userId ? ' mine' : '') }, [
+          el('strong', { text: m.senderName }),
+          el('div', { text: m.text }),
+        ])
+      ));
+    }
+
+    $('sendChatMsgBtn').addEventListener('click', async () => {
+      if (!selectedChatId) return;
+      const text = $('chatMsgInput').value.trim();
+      if (!text) return;
+      await api(`/api/chats/${selectedChatId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ text, messageType: 'TEXT', asSystem: currentUser.role === 'ADMIN' }),
+      });
+      $('chatMsgInput').value = '';
+      loadBootstrap();
+    });
+
+    $('publishBcBtn').addEventListener('click', async () => {
+      const title = $('bcTitle').value.trim();
+      const body = $('bcBody').value.trim();
+      if (!title || !body) return showToast('أدخل عنوان ونص البث');
+      try {
+        await api('/api/broadcasts', {
+          method: 'POST',
+          body: JSON.stringify({
+            channelName: $('bcChannel').value.trim() || 'قناة Wasil الرسمية',
+            priority: $('bcPriority').value,
+            title,
+            body,
+          }),
+        });
+        $('bcTitle').value = '';
+        $('bcBody').value = '';
+        loadBootstrap(true);
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    $('saveCfgBtn').addEventListener('click', async () => {
+      try {
+        await api('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            nodeName: $('cfgNodeName').value.trim(),
+            aiPersona: $('cfgPersona').value.trim(),
+            moderationKeywords: $('cfgKeywords').value.trim(),
+            webhookEndpoint: $('cfgWebhook').value.trim(),
+            maintenanceMode: $('cfgMaintenance').checked,
+          }),
+        });
+        loadBootstrap(true);
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    initAuthScreen();
+  </script>
+</body>
+</html>

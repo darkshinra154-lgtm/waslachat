@@ -26,14 +26,17 @@ import com.example.data.model.ReportStatus
 import com.example.data.model.SenderRole
 import com.example.data.model.ServerNodeConfig
 import com.example.data.model.StatusStory
+import com.example.data.repository.ServerAuthSession
 import com.example.data.repository.WasilAiRepository
 import com.example.data.repository.WasilFirestoreRepository
+import com.example.data.repository.WasilNodeServerClient
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -67,10 +70,16 @@ class WasilViewModel(
     private val auth: FirebaseAuth?,
     val isLocalMode: Boolean = false,
     private val localDisplayName: String = "مستخدم محلي",
-    private val localHandle: String = "local_user"
+    private val localHandle: String = "local_user",
+    val serverSession: ServerAuthSession? = null
 ) : ViewModel() {
 
-    val isAdminOperator: Boolean = isLocalMode || (firestoreRepo?.isCurrentUserBootstrappedAdmin() == true)
+    val isServerMode: Boolean = serverSession != null
+    val isAdminOperator: Boolean = when {
+        serverSession != null -> serverSession.isAdmin
+        isLocalMode -> true
+        else -> firestoreRepo?.isCurrentUserBootstrappedAdmin() == true
+    }
 
     private val _selectedChatId = MutableStateFlow<String?>(null)
     val selectedChatId: StateFlow<String?> = _selectedChatId.asStateFlow()
@@ -129,25 +138,60 @@ class WasilViewModel(
     private val _localConfig = MutableStateFlow(ServerNodeConfig(userId = currentUserId))
 
     init {
-        if (isLocalMode) {
-            val (seedChats, seedMsgs) = LocalWorkspaceSeed.initialChats(currentUserId, localDisplayName)
-            _localChats.value = seedChats
-            _localMessages.value = seedMsgs
-            _localUsers.value = LocalWorkspaceSeed.initialUsers(currentUserId, localDisplayName, localHandle)
-            _localStatuses.value = LocalWorkspaceSeed.initialStatuses(currentUserId, localDisplayName)
-            _localBroadcasts.value = LocalWorkspaceSeed.initialBroadcasts()
-            _localCalls.value = LocalWorkspaceSeed.initialCalls(currentUserId)
-            _localReports.value = LocalWorkspaceSeed.initialReports(currentUserId)
-        } else {
-            viewModelScope.launch {
-                auth?.currentUser?.let { user ->
-                    firestoreRepo?.ensureUserBootstrapped(user)?.onFailure { err ->
-                        _actionBanner.value = "تعذر تهيئة الحساب السحابي: ${err.localizedMessage ?: "خطأ"}"
+        when {
+            isServerMode -> {
+                startServerSyncLoop()
+            }
+            isLocalMode -> {
+                val (seedChats, seedMsgs) = LocalWorkspaceSeed.initialChats(currentUserId, localDisplayName)
+                _localChats.value = seedChats
+                _localMessages.value = seedMsgs
+                _localUsers.value = LocalWorkspaceSeed.initialUsers(currentUserId, localDisplayName, localHandle)
+                _localStatuses.value = LocalWorkspaceSeed.initialStatuses(currentUserId, localDisplayName)
+                _localBroadcasts.value = LocalWorkspaceSeed.initialBroadcasts()
+                _localCalls.value = LocalWorkspaceSeed.initialCalls(currentUserId)
+                _localReports.value = LocalWorkspaceSeed.initialReports(currentUserId)
+            }
+            else -> {
+                viewModelScope.launch {
+                    auth?.currentUser?.let { user ->
+                        firestoreRepo?.ensureUserBootstrapped(user)?.onFailure { err ->
+                            _actionBanner.value = "تعذر تهيئة الحساب السحابي: ${err.localizedMessage ?: "خطأ"}"
+                        }
                     }
                 }
+                recordAudit("اتصال بالسحابة", "تم فتح جلسة Firestore الموثقة بحساب Google.")
             }
-            recordAudit("اتصال بالسحابة", "تم فتح جلسة Firestore الموثقة بحساب Google.")
         }
+    }
+
+    private fun startServerSyncLoop() {
+        val session = serverSession ?: return
+        viewModelScope.launch {
+            while (true) {
+                syncFromNodeServer(session)
+                delay(3000L)
+            }
+        }
+    }
+
+    private suspend fun syncFromNodeServer(session: ServerAuthSession) {
+        WasilNodeServerClient.fetchBootstrap(session).onSuccess { data ->
+            _localChats.value = data.chats
+            _localMessages.value = data.messagesByChat
+            _localUsers.value = data.users
+            _localStatuses.value = data.statuses
+            _localBroadcasts.value = data.broadcasts
+            _localCalls.value = data.calls
+            _localReports.value = data.reports
+            _localConfig.value = data.config
+            _auditLogs.value = data.auditLogs
+        }
+    }
+
+    private fun refreshNodeSoon() {
+        val session = serverSession ?: return
+        viewModelScope.launch { syncFromNodeServer(session) }
     }
 
     private fun recordAudit(title: String, detail: String) {
@@ -173,52 +217,54 @@ class WasilViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val useInMemoryFlows: Boolean = isLocalMode || isServerMode
+
     val chatsState: StateFlow<UiState<List<Chat>>> =
-        if (isLocalMode) _localChats.map<List<Chat>, UiState<List<Chat>>> { list ->
+        if (useInMemoryFlows) _localChats.map<List<Chat>, UiState<List<Chat>>> { list ->
             UiState.Success(list.sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }))
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeChats(currentUserId).toUiStateFlow("المحادثات")
 
     val publicUsersState: StateFlow<UiState<List<PublicUser>>> =
-        if (isLocalMode) _localUsers.map<List<PublicUser>, UiState<List<PublicUser>>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localUsers.map<List<PublicUser>, UiState<List<PublicUser>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observePublicUsers(currentUserId, isAdminOperator).toUiStateFlow("المستخدمين")
 
     val privateUserState: StateFlow<UiState<PrivateUser?>> =
-        if (isLocalMode) flowOf<UiState<PrivateUser?>>(
+        if (useInMemoryFlows) flowOf<UiState<PrivateUser?>>(
             UiState.Success(
                 PrivateUser(
                     id = currentUserId,
                     userId = currentUserId,
-                    displayName = localDisplayName,
-                    email = localHandle
+                    displayName = serverSession?.displayName ?: localDisplayName,
+                    email = serverSession?.email ?: localHandle
                 )
             )
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observePrivateUser(currentUserId).toUiStateFlow("الملف الشخصي")
 
     val statusesState: StateFlow<UiState<List<StatusStory>>> =
-        if (isLocalMode) _localStatuses.map<List<StatusStory>, UiState<List<StatusStory>>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localStatuses.map<List<StatusStory>, UiState<List<StatusStory>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeStatuses(currentUserId).toUiStateFlow("الحالات")
 
     val broadcastsState: StateFlow<UiState<List<BroadcastAnnouncement>>> =
-        if (isLocalMode) _localBroadcasts.map<List<BroadcastAnnouncement>, UiState<List<BroadcastAnnouncement>>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localBroadcasts.map<List<BroadcastAnnouncement>, UiState<List<BroadcastAnnouncement>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeBroadcasts(currentUserId).toUiStateFlow("البث العام")
 
     val callLogsState: StateFlow<UiState<List<CallRecord>>> =
-        if (isLocalMode) _localCalls.map<List<CallRecord>, UiState<List<CallRecord>>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localCalls.map<List<CallRecord>, UiState<List<CallRecord>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeCallLogs(currentUserId).toUiStateFlow("سجل المكالمات")
 
     val serverConfigState: StateFlow<UiState<ServerNodeConfig>> =
-        if (isLocalMode) _localConfig.map<ServerNodeConfig, UiState<ServerNodeConfig>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localConfig.map<ServerNodeConfig, UiState<ServerNodeConfig>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeServerConfig(currentUserId).toUiStateFlow("إعدادات الخادم")
 
     val reportsState: StateFlow<UiState<List<ModerationReport>>> =
-        if (isLocalMode) _localReports.map<List<ModerationReport>, UiState<List<ModerationReport>>> { UiState.Success(it) }
+        if (useInMemoryFlows) _localReports.map<List<ModerationReport>, UiState<List<ModerationReport>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
         else firestoreRepo!!.observeReports(currentUserId, isAdminOperator).toUiStateFlow("البلاغات")
 
@@ -227,7 +273,7 @@ class WasilViewModel(
         _selectedChatId.flatMapLatest { chatId ->
             if (chatId.isNullOrBlank()) {
                 flowOf<UiState<List<ChatMessage>>>(UiState.Success(emptyList()))
-            } else if (isLocalMode) {
+            } else if (useInMemoryFlows) {
                 _localMessages.map<Map<String, List<ChatMessage>>, UiState<List<ChatMessage>>> { map ->
                     UiState.Success(map[chatId].orEmpty())
                 }
@@ -250,7 +296,7 @@ class WasilViewModel(
         )
 
     private fun activeSenderName(): String =
-        if (isLocalMode) localDisplayName else (auth?.currentUser?.displayName ?: "أنا")
+        serverSession?.displayName ?: if (isLocalMode) localDisplayName else (auth?.currentUser?.displayName ?: "أنا")
 
     fun clearActionBanner() {
         _actionBanner.value = null
@@ -322,6 +368,29 @@ class WasilViewModel(
         if (messageType == MessageType.TEXT && blockedWords.any { text.contains(it, ignoreCase = true) }) {
             _actionBanner.value = "تم حظر الرسالة بواسطة فلتر الرقابة المفعّل في لوحة التحكم."
             recordAudit("حظر رسالة تلقائي", "تم رصد كلمة محظورة في محادثة ${chat.title}")
+            return
+        }
+
+        if (isServerMode) {
+            val session = serverSession!!
+            viewModelScope.launch {
+                WasilNodeServerClient.sendMessage(
+                    session = session,
+                    chatId = chat.id,
+                    text = text,
+                    messageType = messageType,
+                    mediaPreview = mediaPreview,
+                    voiceDurationSec = voiceDurationSec,
+                    replyToText = replyToText
+                ).onSuccess {
+                    syncFromNodeServer(session)
+                    if (chat.parsedChatType == ChatType.AI) {
+                        streamAiResponseIntoChat(chat, config.aiPersona, currentHistory, text, attachedImageForAi)
+                    }
+                }.onFailure { err ->
+                    _actionBanner.value = "فشل الإرسال للخادم: ${err.localizedMessage ?: "خطأ"}"
+                }
+            }
             return
         }
 
@@ -405,7 +474,18 @@ class WasilViewModel(
                 _aiStreamingText.value = partial
             }
             if (finalReply.isNotBlank()) {
-                if (isLocalMode) {
+                if (isServerMode && serverSession != null) {
+                    WasilNodeServerClient.sendMessage(
+                        session = serverSession,
+                        chatId = chat.id,
+                        text = finalReply,
+                        messageType = MessageType.TEXT,
+                        mediaPreview = null,
+                        voiceDurationSec = 0L,
+                        replyToText = null
+                    )
+                    syncFromNodeServer(serverSession)
+                } else if (isLocalMode) {
                     val now = Timestamp.now()
                     val aiMsg = ChatMessage(
                         id = "ai_${UUID.randomUUID().toString().take(8)}",
@@ -486,6 +566,14 @@ class WasilViewModel(
     }
 
     fun reactToMessage(chatId: String, messageId: String, emoji: String) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.reactToMessage(serverSession, chatId, messageId, emoji)
+                    .onSuccess { refreshNodeSoon() }
+                    .onFailure { _actionBanner.value = "تعذر إضافة التفاعل" }
+            }
+            return
+        }
         if (isLocalMode) {
             val updated = _localMessages.value[chatId].orEmpty().map {
                 if (it.id == messageId) it.copy(reaction = emoji) else it
@@ -506,6 +594,17 @@ class WasilViewModel(
         peerName: String,
         onCreated: (String) -> Unit
     ) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.createChat(serverSession, title, chatType, memberUids, peerName)
+                    .onSuccess { newId ->
+                        syncFromNodeServer(serverSession)
+                        onCreated(newId)
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "تعذر إنشاء المحادثة" }
+            }
+            return
+        }
         if (isLocalMode) {
             val id = "loc_chat_${UUID.randomUUID().toString().take(8)}"
             val now = Timestamp.now()
@@ -540,6 +639,13 @@ class WasilViewModel(
     }
 
     fun togglePin(chat: Chat) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.toggleChatFlags(serverSession, chat.id, pinned = !chat.pinned)
+                    .onSuccess { refreshNodeSoon() }
+            }
+            return
+        }
         if (isLocalMode) {
             _localChats.value = _localChats.value.map { if (it.id == chat.id) it.copy(pinned = !it.pinned) else it }
             return
@@ -550,6 +656,13 @@ class WasilViewModel(
     }
 
     fun toggleMute(chat: Chat) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.toggleChatFlags(serverSession, chat.id, muted = !chat.muted)
+                    .onSuccess { refreshNodeSoon() }
+            }
+            return
+        }
         if (isLocalMode) {
             _localChats.value = _localChats.value.map { if (it.id == chat.id) it.copy(muted = !it.muted) else it }
             return
@@ -560,6 +673,17 @@ class WasilViewModel(
     }
 
     fun postStatus(caption: String, bgColorHex: String) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.postStatus(serverSession, caption, bgColorHex)
+                    .onSuccess {
+                        _actionBanner.value = "تم نشر الحالة على خادم Node.js"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل نشر الحالة" }
+            }
+            return
+        }
         val author = activeSenderName()
         if (isLocalMode) {
             val now = Timestamp.now()
@@ -590,6 +714,12 @@ class WasilViewModel(
     }
 
     fun markStatusViewed(statusId: String) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.viewStatus(serverSession, statusId).onSuccess { refreshNodeSoon() }
+            }
+            return
+        }
         if (isLocalMode) {
             _localStatuses.value = _localStatuses.value.map {
                 if (it.id == statusId) it.copy(viewCount = it.viewCount + 1) else it
@@ -609,6 +739,19 @@ class WasilViewModel(
         val session = _activeCall.value ?: return
         _activeCall.value = null
         val durationSec = ((System.currentTimeMillis() - session.startTimeMs) / 1000L).coerceAtLeast(1L)
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.logCall(
+                    session = serverSession,
+                    peerId = session.peerId,
+                    peerName = session.peerName,
+                    callType = session.callType,
+                    direction = CallDirection.OUTGOING,
+                    durationSeconds = durationSec
+                ).onSuccess { refreshNodeSoon() }
+            }
+            return
+        }
         if (isLocalMode) {
             val rec = CallRecord(
                 id = "call_${UUID.randomUUID().toString().take(8)}",
@@ -636,6 +779,17 @@ class WasilViewModel(
     }
 
     fun publishBroadcast(channelName: String, title: String, body: String, priority: BroadcastPriority) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.publishBroadcast(serverSession, channelName, title, body, priority)
+                    .onSuccess {
+                        _actionBanner.value = "تم نشر البث على خادم Node.js"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+            }
+            return
+        }
         if (isLocalMode) {
             val now = Timestamp.now()
             val item = BroadcastAnnouncement(
@@ -665,6 +819,17 @@ class WasilViewModel(
     }
 
     fun saveServerConfig(config: ServerNodeConfig) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.saveConfig(serverSession, config)
+                    .onSuccess {
+                        _actionBanner.value = "تم حفظ إعدادات خادم Node.js"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+            }
+            return
+        }
         if (isLocalMode) {
             _localConfig.value = config.copy(updatedAt = Timestamp.now())
             _actionBanner.value = "تم تحديث إعدادات العقدة المحلية"
@@ -694,6 +859,17 @@ class WasilViewModel(
     }
 
     fun createReport(targetChatId: String, reason: String, severity: ReportSeverity) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.createReport(serverSession, targetChatId, reason, severity)
+                    .onSuccess {
+                        _actionBanner.value = "تم رفع البلاغ إلى لوحة تحكم الويب"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل رفع البلاغ" }
+            }
+            return
+        }
         if (isLocalMode) {
             val now = Timestamp.now()
             val rep = ModerationReport(
@@ -722,6 +898,17 @@ class WasilViewModel(
     }
 
     fun updateReportStatus(reportId: String, status: ReportStatus) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.updateReportStatus(serverSession, reportId, status)
+                    .onSuccess {
+                        _actionBanner.value = "تم تحديث حالة البلاغ على الخادم"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+            }
+            return
+        }
         if (isLocalMode) {
             _localReports.value = _localReports.value.map {
                 if (it.id == reportId) it.copy(status = status.name) else it
@@ -740,6 +927,14 @@ class WasilViewModel(
     }
 
     fun toggleUserVerified(user: PublicUser) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.toggleUserFlags(serverSession, user.userId, verified = !user.verified)
+                    .onSuccess { refreshNodeSoon() }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+            }
+            return
+        }
         if (isLocalMode) {
             _localUsers.value = _localUsers.value.map {
                 if (it.userId == user.userId) it.copy(verified = !it.verified) else it
@@ -755,6 +950,14 @@ class WasilViewModel(
     }
 
     fun toggleUserBanned(user: PublicUser) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.toggleUserFlags(serverSession, user.userId, banned = !user.banned)
+                    .onSuccess { refreshNodeSoon() }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+            }
+            return
+        }
         if (isLocalMode) {
             _localUsers.value = _localUsers.value.map {
                 if (it.userId == user.userId) it.copy(banned = !it.banned) else it
@@ -770,6 +973,17 @@ class WasilViewModel(
     }
 
     fun updateProfile(displayName: String, about: String) {
+        if (isServerMode && serverSession != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.updateProfile(serverSession, displayName, about)
+                    .onSuccess {
+                        _actionBanner.value = "تم تحديث الملف الشخصي على الخادم"
+                        refreshNodeSoon()
+                    }
+                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل التحديث" }
+            }
+            return
+        }
         if (isLocalMode) {
             _localUsers.value = _localUsers.value.map {
                 if (it.userId == currentUserId) it.copy(displayName = displayName, about = about) else it

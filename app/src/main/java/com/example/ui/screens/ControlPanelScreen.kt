@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,6 +93,7 @@ import com.example.ui.theme.WasilEmerald
 fun ControlPanelScreen(
     isAdminOperator: Boolean,
     isLocalMode: Boolean,
+    serverBaseUrl: String? = null,
     currentUserId: String,
     chatsState: UiState<List<Chat>>,
     publicUsersState: UiState<List<PublicUser>>,
@@ -190,6 +193,7 @@ fun ControlPanelScreen(
         when (selectedSection) {
             0 -> ServerTelemetrySection(
                 isLocalMode = isLocalMode,
+                serverBaseUrl = serverBaseUrl,
                 chatsCount = chatsList.size,
                 aiChatsCount = chatsList.count { it.parsedChatType == ChatType.AI },
                 groupsCount = chatsList.count { it.parsedChatType == ChatType.GROUP },
@@ -230,6 +234,7 @@ fun ControlPanelScreen(
 @Composable
 private fun ServerTelemetrySection(
     isLocalMode: Boolean,
+    serverBaseUrl: String?,
     chatsCount: Int,
     aiChatsCount: Int,
     groupsCount: Int,
@@ -255,6 +260,46 @@ private fun ServerTelemetrySection(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (!serverBaseUrl.isNullOrBlank()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0EA5E9).copy(alpha = 0.14f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "موقع لوحة التحكم الخارجي (خادم Node.js + JSON)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = serverBaseUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (serverBaseUrl.startsWith("http://") || serverBaseUrl.startsWith("https://")) {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(serverBaseUrl)))
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9), contentColor = Color.White),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("فتح موقع التحكم")
+                            }
+                            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(serverBaseUrl)) }) {
+                                Text("نسخ الرابط")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

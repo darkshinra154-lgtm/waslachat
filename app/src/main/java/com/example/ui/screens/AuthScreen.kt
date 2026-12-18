@@ -40,6 +40,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,17 +70,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import android.content.Context
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.R
+import com.example.core.SignatureDiagnostics
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
+import com.example.data.repository.ServerAuthSession
+import com.example.data.repository.WasilNodeServerClient
 import com.example.ui.theme.AiAccent
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.WasilEmerald
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
-    onEnterLocalMode: (displayName: String, handle: String) -> Unit
+    onEnterLocalMode: (displayName: String, handle: String) -> Unit,
+    onEnterServerMode: (ServerAuthSession) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -89,6 +104,7 @@ fun AuthScreen(
     var checkingAuto by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showLocalDialog by remember { mutableStateOf(false) }
+    var showServerDialog by remember { mutableStateOf(false) }
     var showProvidersGuide by remember { mutableStateOf(false) }
     var showShaDiagnostics by remember { mutableStateOf(false) }
 
@@ -331,7 +347,31 @@ fun AuthScreen(
                 }
                 Spacer(Modifier.height(14.dp))
 
-                // Method 3: Instant Local Workspace (zero Firestore/prohibited auth calls)
+                // Method 3: Connect to Self-Hosted Node.js JSON Server + Web Dashboard
+                Button(
+                    onClick = { showServerDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0EA5E9),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("node_server_button")
+                ) {
+                    Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "الاتصال بخادم Node.js الخاص (بريد/هاتف)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Method 4: Instant Local Workspace (zero Firestore/prohibited auth calls)
                 Button(
                     onClick = { showLocalDialog = true },
                     colors = ButtonDefaults.buttonColors(
@@ -472,16 +512,30 @@ fun AuthScreen(
         )
     }
 
+    if (showServerDialog) {
+        NodeServerAuthDialog(
+            onDismiss = { showServerDialog = false },
+            onConnected = { session ->
+                showServerDialog = false
+                onEnterServerMode(session)
+            }
+        )
+    }
+
     if (showShaDiagnostics) {
         val clipboard = LocalClipboardManager.current
-        val pkgName = context.packageName
+        val sig = remember(context) { SignatureDiagnostics.readCurrentApkSignature(context) }
+        var copiedLabel by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showShaDiagnostics = false },
-            title = { Text("تشخيص مشكلة تسجيل Google") },
+            title = { Text("بصمة توقيع التطبيق الفعلية (APK)") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Text(
-                        text = "إذا كان تسجيل Google يفشل أو يُلغى في APK مبني عبر CodeAssist، فالسبب غالباً اختلاف بصمة توقيع SHA-1 عن المسجلة في Firebase:",
+                        text = "هذه هي البصمة الحقيقية التي وُقِّع بها هذا التطبيق المثبّت حالياً على هاتفك. قارنها بالمسجلة داخل Firebase Console:",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Surface(
@@ -489,17 +543,35 @@ fun AuthScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Package Name:", style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
-                            Text(pkgName, style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.height(6.dp))
-                            Text("Firebase Project:", style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
-                            Text("project-8f566857-33aa-420e-8e7", style = MaterialTheme.typography.bodySmall)
+                            Text(sig.packageName, style = MaterialTheme.typography.bodySmall)
+                            Text("SHA-1 الفعلي لهذا الـ APK:", style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
+                            Text(sig.sha1, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text("SHA-256 الفعلي:", style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
+                            Text(sig.sha256, style = MaterialTheme.typography.labelSmall)
                         }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(sig.sha1))
+                                copiedLabel = "تم نسخ SHA-1 الفعلي!"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("نسخ SHA-1", style = MaterialTheme.typography.labelMedium) }
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(sig.sha256))
+                                copiedLabel = "تم نسخ SHA-256!"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("نسخ SHA-256", style = MaterialTheme.typography.labelMedium) }
                     }
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(pkgName))
+                            clipboard.setText(AnnotatedString(sig.packageName))
+                            copiedLabel = "تم نسخ اسم الحزمة!"
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -507,9 +579,12 @@ fun AuthScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("نسخ اسم الحزمة (Package Name)")
                     }
+                    if (copiedLabel != null) {
+                        Text(copiedLabel!!, style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
+                    }
                     Text(
-                        text = "أضف بصمة SHA-1 الخاصة بتوقيع CodeAssist داخل Firebase Console ← Project Settings ← Android app.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "تنبيه مهم لـ CodeAssist: يجب أن يكون default_web_client_id هو العميل من نوع Web (client_type: 3) وليس Android (client_type: 1)، وأن تتطابق بصمة SHA-1 أعلاه مع Firebase.",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -519,6 +594,146 @@ fun AuthScreen(
             }
         )
     }
+}
+
+@Composable
+private fun NodeServerAuthDialog(
+    onDismiss: () -> Unit,
+    onConnected: (ServerAuthSession) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember(context) { context.getSharedPreferences("wasil_prefs", Context.MODE_PRIVATE) }
+    var serverUrl by remember { mutableStateOf(prefs.getString("node_server_url", "http://192.168.1.10:3000") ?: "") }
+    var isRegister by remember { mutableStateOf(false) }
+    var displayName by remember { mutableStateOf("") }
+    var identifier by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPass by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("الاتصال بخادم WasilChat الخاص") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "اتصل بخادم Node.js وقاعدة بيانات JSON (موجود داخل مجلد wasilchat-server) وتحكم بالكامل من متصفح الويب.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it },
+                    label = { Text("رابط الخادم (مثال: http://192.168.1.10:3000)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("node_server_url_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            errorText = null
+                            statusText = null
+                            scope.launch {
+                                WasilNodeServerClient.checkHealth(serverUrl)
+                                    .onSuccess { info ->
+                                        prefs.edit().putString("node_server_url", serverUrl.trim().trimEnd('/')).apply()
+                                        statusText = "متصل: ${info.serverName} (${info.usersCount} مستخدم • ${info.chatsCount} محادثة)"
+                                    }
+                                    .onFailure { err ->
+                                        errorText = err.localizedMessage ?: "تعذر الاتصال بالخادم"
+                                    }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("فحص الاتصال", style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(onClick = { isRegister = !isRegister }) {
+                        Text(if (isRegister) "لدي حساب" else "إنشاء حساب")
+                    }
+                }
+                if (isRegister) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        label = { Text("الاسم الظاهر") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = identifier,
+                    onValueChange = { identifier = it },
+                    label = { Text("البريد الإلكتروني أو رقم الهاتف") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("node_server_identifier_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("كلمة المرور") },
+                    singleLine = true,
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "إظهار/إخفاء كلمة المرور"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("node_server_password_input")
+                )
+                if (!statusText.isNullOrBlank()) {
+                    Text(statusText!!, style = MaterialTheme.typography.labelSmall, color = WasilEmerald)
+                }
+                if (!errorText.isNullOrBlank()) {
+                    Text(errorText!!, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    busy = true
+                    errorText = null
+                    scope.launch {
+                        WasilNodeServerClient.authenticate(
+                            rawBaseUrl = serverUrl,
+                            isRegister = isRegister,
+                            displayName = displayName,
+                            identifier = identifier,
+                            password = password
+                        ).onSuccess { session ->
+                            prefs.edit().putString("node_server_url", session.baseUrl).apply()
+                            onConnected(session)
+                        }.onFailure { err ->
+                            errorText = err.localizedMessage ?: "فشل تسجيل الدخول"
+                        }
+                        busy = false
+                    }
+                },
+                enabled = !busy && identifier.isNotBlank() && password.isNotBlank()
+            ) {
+                Text(if (busy) "جاري الاتصال..." else if (isRegister) "تسجيل ودخول" else "دخول للخادم")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 
 @Composable
