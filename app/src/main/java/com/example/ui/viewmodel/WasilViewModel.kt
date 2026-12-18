@@ -1,1000 +1,1035 @@
 package com.example.ui.viewmodel
 
-import android.graphics.Bitmap
-import android.util.Log
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.UiState
+import com.example.data.model.AppFontScale
 import com.example.data.model.AuditLogEntry
 import com.example.data.model.BroadcastAnnouncement
-import com.example.data.model.BroadcastPriority
 import com.example.data.model.CallDirection
 import com.example.data.model.CallRecord
 import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatType
-import com.example.data.model.DisappearingDuration
+import com.example.data.model.ChatWallpaperPreset
+import com.example.data.model.CommunityInfo
+import com.example.data.model.ContactCodec
+import com.example.data.model.LocationCodec
 import com.example.data.model.MessageStatus
 import com.example.data.model.MessageType
 import com.example.data.model.ModerationReport
 import com.example.data.model.PollCodec
-import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.ReportSeverity
-import com.example.data.model.ReportStatus
 import com.example.data.model.SenderRole
 import com.example.data.model.ServerNodeConfig
 import com.example.data.model.StatusStory
+import com.example.data.model.UserPrivacySettings
 import com.example.data.repository.ServerAuthSession
-import com.example.data.repository.WasilAiRepository
-import com.example.data.repository.WasilFirestoreRepository
+import com.example.data.repository.ServerHealthInfo
 import com.example.data.repository.WasilNodeServerClient
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-private const val TAG = "WasilViewModel"
-private const val STOP_TIMEOUT_MS = 5000L
-
 data class ActiveCallSession(
-    val peerId: String,
     val peerName: String,
+    val peerId: String,
     val callType: CallType,
-    val startTimeMs: Long = System.currentTimeMillis()
+    val startedAtMs: Long
 )
 
-class WasilViewModel(
-    private val firestoreRepo: WasilFirestoreRepository?,
-    private val aiRepo: WasilAiRepository,
-    val currentUserId: String,
-    private val auth: FirebaseAuth?,
+data class WasilUiState(
+    val isSignedIn: Boolean = false,
     val isLocalMode: Boolean = false,
-    private val localDisplayName: String = "مستخدم محلي",
-    private val localHandle: String = "local_user",
-    val serverSession: ServerAuthSession? = null
-) : ViewModel() {
+    val isNodeServerMode: Boolean = false,
+    val nodeServerUrl: String = "http://192.168.1.100:3000",
+    val nodeServerHealth: ServerHealthInfo? = null,
+    val isCheckingNodeServer: Boolean = false,
+    val isAdminUser: Boolean = false,
+    val isBusyAuth: Boolean = false,
+    val isSyncing: Boolean = false,
+    val currentUserId: String = "",
+    val currentDisplayName: String = "",
+    val currentEmail: String = "",
+    val privacySettings: UserPrivacySettings = UserPrivacySettings(),
+    val wallpaperPreset: ChatWallpaperPreset = ChatWallpaperPreset.DOODLE,
+    val fontScale: AppFontScale = AppFontScale.MEDIUM,
+    val chats: List<Chat> = emptyList(),
+    val communities: List<CommunityInfo> = emptyList(),
+    val selectedChatId: String? = null,
+    val messagesByChat: Map<String, List<ChatMessage>> = emptyMap(),
+    val statuses: List<StatusStory> = emptyList(),
+    val viewedStatusIds: Set<String> = emptySet(),
+    val broadcasts: List<BroadcastAnnouncement> = emptyList(),
+    val calls: List<CallRecord> = emptyList(),
+    val reports: List<ModerationReport> = emptyList(),
+    val usersDirectory: List<PublicUser> = emptyList(),
+    val serverConfig: ServerNodeConfig = ServerNodeConfig(),
+    val starredMessageIds: Set<String> = emptySet(),
+    val favoriteChatIds: Set<String> = emptySet(),
+    val archivedChatIds: Set<String> = emptySet(),
+    val disappearingHoursByChat: Map<String, Int> = emptyMap(),
+    val auditLogs: List<AuditLogEntry> = emptyList(),
+    val smartSuggestions: List<String> = emptyList(),
+    val activeCall: ActiveCallSession? = null,
+    val snackbarMessage: String? = null,
+    val errorBanner: String? = null,
+    val isDarkTheme: Boolean = true,
+    val showSettingsScreen: Boolean = false,
+    val typingIndicatorText: String? = null
+)
 
-    val isServerMode: Boolean = serverSession != null
-    val isAdminOperator: Boolean = when {
-        serverSession != null -> serverSession.isAdmin
-        isLocalMode -> true
-        else -> firestoreRepo?.isCurrentUserBootstrappedAdmin() == true
+private const val PREFS_NAME = "wasilchat_prefs"
+private const val KEY_SERVER_URL = "server_url"
+private const val KEY_DARK_THEME = "dark_theme"
+private const val KEY_WALLPAPER = "wallpaper"
+private const val KEY_FONT_SCALE = "font_scale"
+private const val KEY_LAST_SEEN = "privacy_last_seen"
+private const val KEY_READ_RECEIPTS = "privacy_read_receipts"
+private const val KEY_ABOUT = "privacy_about"
+private const val KEY_PHONE = "privacy_phone"
+
+class WasilViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(loadInitialUiState())
+    val uiState: StateFlow<WasilUiState> = _uiState.asStateFlow()
+
+    private var serverSession: ServerAuthSession? = null
+    private var serverPollJob: Job? = null
+
+    private fun loadInitialUiState(): WasilUiState {
+        val savedUrl = prefs.getString(KEY_SERVER_URL, "http://192.168.1.100:3000") ?: "http://192.168.1.100:3000"
+        val dark = prefs.getBoolean(KEY_DARK_THEME, true)
+        val wpName = prefs.getString(KEY_WALLPAPER, ChatWallpaperPreset.DOODLE.name) ?: ChatWallpaperPreset.DOODLE.name
+        val wp = ChatWallpaperPreset.entries.firstOrNull { it.name == wpName } ?: ChatWallpaperPreset.DOODLE
+        val fsName = prefs.getString(KEY_FONT_SCALE, AppFontScale.MEDIUM.name) ?: AppFontScale.MEDIUM.name
+        val fs = AppFontScale.entries.firstOrNull { it.name == fsName } ?: AppFontScale.MEDIUM
+        val privacy = UserPrivacySettings(
+            lastSeenVisible = prefs.getBoolean(KEY_LAST_SEEN, true),
+            readReceiptsEnabled = prefs.getBoolean(KEY_READ_RECEIPTS, true),
+            aboutText = prefs.getString(KEY_ABOUT, "مرحباً، أنا أستخدم WasilChat!") ?: "مرحباً، أنا أستخدم WasilChat!",
+            phoneLabel = prefs.getString(KEY_PHONE, "+20 100 000 0000") ?: "+20 100 000 0000"
+        )
+        return WasilUiState(
+            nodeServerUrl = savedUrl,
+            isDarkTheme = dark,
+            wallpaperPreset = wp,
+            fontScale = fs,
+            privacySettings = privacy
+        )
     }
 
-    private val _selectedChatId = MutableStateFlow<String?>(null)
-    val selectedChatId: StateFlow<String?> = _selectedChatId.asStateFlow()
+    private fun currentTimeLabel(): String =
+        SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
 
-    private val _smartReplies = MutableStateFlow<List<String>>(emptyList())
-    val smartReplies: StateFlow<List<String>> = _smartReplies.asStateFlow()
+    private fun appendAudit(title: String, detail: String) {
+        val entry = AuditLogEntry(
+            id = UUID.randomUUID().toString(),
+            title = title,
+            detail = detail,
+            timeLabel = currentTimeLabel()
+        )
+        _uiState.update { it.copy(auditLogs = (listOf(entry) + it.auditLogs).take(40)) }
+    }
 
-    private val _aiStreamingText = MutableStateFlow<String?>(null)
-    val aiStreamingText: StateFlow<String?> = _aiStreamingText.asStateFlow()
+    private fun computeSmartReplies(messages: List<ChatMessage>): List<String> {
+        val lastIncoming = messages.lastOrNull {
+            !it.deleted && it.authorUid != _uiState.value.currentUserId && it.parsedMessageType == MessageType.TEXT
+        }?.text?.lowercase().orEmpty()
+        return when {
+            lastIncoming.contains("?") || lastIncoming.contains("؟") ->
+                listOf("نعم بالتأكيد!", "دقيقة وأرد عليك", "خليني أراجع وأخبرك")
+            lastIncoming.contains("موقع") || lastIncoming.contains("مكان") ->
+                listOf("تم استلام الموقع 👍", "في طريقي الآن", "شكراً لك")
+            lastIncoming.contains("اجتماع") || lastIncoming.contains("نجتمع") ->
+                listOf("مناسب جداً", "ممكن نؤجلها ساعة؟", "سأكون متاحاً")
+            lastIncoming.isNotBlank() ->
+                listOf("تمام 👍", "شكراً جزيلاً", "ممتاز جداً")
+            else -> emptyList()
+        }
+    }
 
-    private val _aiLoading = MutableStateFlow(false)
-    val aiLoading: StateFlow<Boolean> = _aiLoading.asStateFlow()
+    // ---------------- Node.js Server Auth & Live Sync ----------------
 
-    private val _chatSummaryState = MutableStateFlow<UiState<String>?>(null)
-    val chatSummaryState: StateFlow<UiState<String>?> = _chatSummaryState.asStateFlow()
+    fun updateNodeServerUrl(url: String) {
+        prefs.edit().putString(KEY_SERVER_URL, url).apply()
+        _uiState.update { it.copy(nodeServerUrl = url, errorBanner = null) }
+    }
 
-    private val _translatedMessages = MutableStateFlow<Map<String, String>>(emptyMap())
-    val translatedMessages: StateFlow<Map<String, String>> = _translatedMessages.asStateFlow()
-
-    private val _moderationTestState = MutableStateFlow<UiState<String>?>(null)
-    val moderationTestState: StateFlow<UiState<String>?> = _moderationTestState.asStateFlow()
-
-    private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
-    val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
-
-    private val _actionBanner = MutableStateFlow<String?>(null)
-    val actionBanner: StateFlow<String?> = _actionBanner.asStateFlow()
-
-    // New Pro Features state (works seamlessly in both Cloud & Local modes)
-    private val _starredMessageIds = MutableStateFlow<Set<String>>(emptySet())
-    val starredMessageIds: StateFlow<Set<String>> = _starredMessageIds.asStateFlow()
-
-    private val _archivedChatIds = MutableStateFlow<Set<String>>(emptySet())
-    val archivedChatIds: StateFlow<Set<String>> = _archivedChatIds.asStateFlow()
-
-    private val _disappearingByChat = MutableStateFlow<Map<String, DisappearingDuration>>(emptyMap())
-    val disappearingByChat: StateFlow<Map<String, DisappearingDuration>> = _disappearingByChat.asStateFlow()
-
-    private val _pollVotesByMessageId = MutableStateFlow<Map<String, Map<Int, Int>>>(emptyMap())
-    val pollVotesByMessageId: StateFlow<Map<String, Map<Int, Int>>> = _pollVotesByMessageId.asStateFlow()
-
-    private val _userPollChoice = MutableStateFlow<Map<String, Int>>(emptyMap())
-    val userPollChoice: StateFlow<Map<String, Int>> = _userPollChoice.asStateFlow()
-
-    private val _auditLogs = MutableStateFlow<List<AuditLogEntry>>(LocalWorkspaceSeed.initialAuditLogs())
-    val auditLogs: StateFlow<List<AuditLogEntry>> = _auditLogs.asStateFlow()
-
-    // Isolated Local Mode backing flows (ZERO Firestore calls when isLocalMode == true)
-    private val _localChats = MutableStateFlow<List<Chat>>(emptyList())
-    private val _localMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
-    private val _localUsers = MutableStateFlow<List<PublicUser>>(emptyList())
-    private val _localStatuses = MutableStateFlow<List<StatusStory>>(emptyList())
-    private val _localBroadcasts = MutableStateFlow<List<BroadcastAnnouncement>>(emptyList())
-    private val _localCalls = MutableStateFlow<List<CallRecord>>(emptyList())
-    private val _localReports = MutableStateFlow<List<ModerationReport>>(emptyList())
-    private val _localConfig = MutableStateFlow(ServerNodeConfig(userId = currentUserId))
-
-    init {
-        when {
-            isServerMode -> {
-                startServerSyncLoop()
-            }
-            isLocalMode -> {
-                val (seedChats, seedMsgs) = LocalWorkspaceSeed.initialChats(currentUserId, localDisplayName)
-                _localChats.value = seedChats
-                _localMessages.value = seedMsgs
-                _localUsers.value = LocalWorkspaceSeed.initialUsers(currentUserId, localDisplayName, localHandle)
-                _localStatuses.value = LocalWorkspaceSeed.initialStatuses(currentUserId, localDisplayName)
-                _localBroadcasts.value = LocalWorkspaceSeed.initialBroadcasts()
-                _localCalls.value = LocalWorkspaceSeed.initialCalls(currentUserId)
-                _localReports.value = LocalWorkspaceSeed.initialReports(currentUserId)
-            }
-            else -> {
-                viewModelScope.launch {
-                    auth?.currentUser?.let { user ->
-                        firestoreRepo?.ensureUserBootstrapped(user)?.onFailure { err ->
-                            _actionBanner.value = "تعذر تهيئة الحساب السحابي: ${err.localizedMessage ?: "خطأ"}"
-                        }
-                    }
+    fun checkNodeServerHealth(url: String = _uiState.value.nodeServerUrl) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingNodeServer = true, nodeServerUrl = url, errorBanner = null) }
+            val result = WasilNodeServerClient.checkHealth(url)
+            result.onSuccess { info ->
+                prefs.edit().putString(KEY_SERVER_URL, url).apply()
+                _uiState.update {
+                    it.copy(
+                        isCheckingNodeServer = false,
+                        nodeServerHealth = info,
+                        snackbarMessage = "متصل بالخادم: ${info.serverName}"
+                    )
                 }
-                recordAudit("اتصال بالسحابة", "تم فتح جلسة Firestore الموثقة بحساب Google.")
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCheckingNodeServer = false,
+                        nodeServerHealth = null,
+                        errorBanner = err.localizedMessage ?: "تعذر الوصول إلى خادم Node.js"
+                    )
+                }
             }
         }
     }
 
-    private fun startServerSyncLoop() {
+    fun authenticateWithNodeServer(
+        serverUrl: String,
+        displayName: String,
+        identifier: String,
+        password: String,
+        isRegister: Boolean
+    ) {
+        viewModelScope.launch {
+            if (identifier.isBlank() || password.length < 6) {
+                _uiState.update { it.copy(errorBanner = "أدخل الحساب وكلمة مرور من 6 أحرف على الأقل.") }
+                return@launch
+            }
+            if (isRegister && displayName.isBlank()) {
+                _uiState.update { it.copy(errorBanner = "أدخل الاسم الظاهر لإنشاء الحساب.") }
+                return@launch
+            }
+            _uiState.update { it.copy(isBusyAuth = true, errorBanner = null, nodeServerUrl = serverUrl) }
+            val result = WasilNodeServerClient.authenticate(
+                rawBaseUrl = serverUrl,
+                isRegister = isRegister,
+                displayName = displayName,
+                identifier = identifier,
+                password = password
+            )
+            result.onSuccess { session ->
+                serverSession = session
+                prefs.edit().putString(KEY_SERVER_URL, session.baseUrl).apply()
+                _uiState.update {
+                    it.copy(
+                        isSignedIn = true,
+                        isLocalMode = false,
+                        isNodeServerMode = true,
+                        nodeServerUrl = session.baseUrl,
+                        isAdminUser = session.isAdmin,
+                        isBusyAuth = false,
+                        currentUserId = session.userId,
+                        currentDisplayName = session.displayName,
+                        currentEmail = session.email,
+                        snackbarMessage = "تم الاتصال بخادم Node.js بنجاح"
+                    )
+                }
+                syncFromNodeServer(showSpinner = true)
+                startNodeServerPolling()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusyAuth = false,
+                        errorBanner = err.localizedMessage ?: "تعذر تسجيل الدخول إلى الخادم."
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncFromNodeServer(showSpinner: Boolean = false) {
         val session = serverSession ?: return
         viewModelScope.launch {
-            while (true) {
-                syncFromNodeServer(session)
-                delay(3000L)
-            }
-        }
-    }
-
-    private suspend fun syncFromNodeServer(session: ServerAuthSession) {
-        WasilNodeServerClient.fetchBootstrap(session).onSuccess { data ->
-            _localChats.value = data.chats
-            _localMessages.value = data.messagesByChat
-            _localUsers.value = data.users
-            _localStatuses.value = data.statuses
-            _localBroadcasts.value = data.broadcasts
-            _localCalls.value = data.calls
-            _localReports.value = data.reports
-            _localConfig.value = data.config
-            _auditLogs.value = data.auditLogs
-        }
-    }
-
-    private fun refreshNodeSoon() {
-        val session = serverSession ?: return
-        viewModelScope.launch { syncFromNodeServer(session) }
-    }
-
-    private fun recordAudit(title: String, detail: String) {
-        val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-        val entry = AuditLogEntry(id = UUID.randomUUID().toString(), title = title, detail = detail, timeLabel = time)
-        _auditLogs.value = (listOf(entry) + _auditLogs.value).take(25)
-    }
-
-    private fun <T> Flow<T>.toUiStateFlow(label: String): StateFlow<UiState<T>> =
-        this.map<T, UiState<T>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing $label", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل $label"))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = UiState.Loading
-            )
-
-    private val useInMemoryFlows: Boolean = isLocalMode || isServerMode
-
-    val chatsState: StateFlow<UiState<List<Chat>>> =
-        if (useInMemoryFlows) _localChats.map<List<Chat>, UiState<List<Chat>>> { list ->
-            UiState.Success(list.sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }))
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeChats(currentUserId).toUiStateFlow("المحادثات")
-
-    val publicUsersState: StateFlow<UiState<List<PublicUser>>> =
-        if (useInMemoryFlows) _localUsers.map<List<PublicUser>, UiState<List<PublicUser>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observePublicUsers(currentUserId, isAdminOperator).toUiStateFlow("المستخدمين")
-
-    val privateUserState: StateFlow<UiState<PrivateUser?>> =
-        if (useInMemoryFlows) flowOf<UiState<PrivateUser?>>(
-            UiState.Success(
-                PrivateUser(
-                    id = currentUserId,
-                    userId = currentUserId,
-                    displayName = serverSession?.displayName ?: localDisplayName,
-                    email = serverSession?.email ?: localHandle
-                )
-            )
-        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observePrivateUser(currentUserId).toUiStateFlow("الملف الشخصي")
-
-    val statusesState: StateFlow<UiState<List<StatusStory>>> =
-        if (useInMemoryFlows) _localStatuses.map<List<StatusStory>, UiState<List<StatusStory>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeStatuses(currentUserId).toUiStateFlow("الحالات")
-
-    val broadcastsState: StateFlow<UiState<List<BroadcastAnnouncement>>> =
-        if (useInMemoryFlows) _localBroadcasts.map<List<BroadcastAnnouncement>, UiState<List<BroadcastAnnouncement>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeBroadcasts(currentUserId).toUiStateFlow("البث العام")
-
-    val callLogsState: StateFlow<UiState<List<CallRecord>>> =
-        if (useInMemoryFlows) _localCalls.map<List<CallRecord>, UiState<List<CallRecord>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeCallLogs(currentUserId).toUiStateFlow("سجل المكالمات")
-
-    val serverConfigState: StateFlow<UiState<ServerNodeConfig>> =
-        if (useInMemoryFlows) _localConfig.map<ServerNodeConfig, UiState<ServerNodeConfig>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeServerConfig(currentUserId).toUiStateFlow("إعدادات الخادم")
-
-    val reportsState: StateFlow<UiState<List<ModerationReport>>> =
-        if (useInMemoryFlows) _localReports.map<List<ModerationReport>, UiState<List<ModerationReport>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-        else firestoreRepo!!.observeReports(currentUserId, isAdminOperator).toUiStateFlow("البلاغات")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val selectedMessagesState: StateFlow<UiState<List<ChatMessage>>> =
-        _selectedChatId.flatMapLatest { chatId ->
-            if (chatId.isNullOrBlank()) {
-                flowOf<UiState<List<ChatMessage>>>(UiState.Success(emptyList()))
-            } else if (useInMemoryFlows) {
-                _localMessages.map<Map<String, List<ChatMessage>>, UiState<List<ChatMessage>>> { map ->
-                    UiState.Success(map[chatId].orEmpty())
+            if (showSpinner) _uiState.update { it.copy(isSyncing = true) }
+            val res = WasilNodeServerClient.fetchBootstrap(session)
+            res.onSuccess { data ->
+                _uiState.update { cur ->
+                    val activeChat = cur.selectedChatId
+                    val msgs = activeChat?.let { data.messagesByChat[it] }.orEmpty()
+                    cur.copy(
+                        isSyncing = false,
+                        usersDirectory = data.users,
+                        communities = data.communities,
+                        chats = data.chats,
+                        messagesByChat = data.messagesByChat,
+                        statuses = data.statuses,
+                        broadcasts = data.broadcasts,
+                        calls = data.calls,
+                        reports = data.reports,
+                        serverConfig = data.config,
+                        auditLogs = data.auditLogs,
+                        smartSuggestions = computeSmartReplies(msgs)
+                    )
                 }
-            } else {
-                firestoreRepo!!.observeMessages(chatId, currentUserId)
-                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val rootError = firestoreError ?: error
-                        emit(UiState.Error(rootError.localizedMessage ?: "تعذر تحميل الرسائل"))
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        errorBanner = if (showSpinner) err.localizedMessage ?: "تعذرت المزامنة مع الخادم." else it.errorBanner
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startNodeServerPolling() {
+        serverPollJob?.cancel()
+        serverPollJob = viewModelScope.launch {
+            while (isActive && serverSession != null) {
+                delay(3000L)
+                syncFromNodeServer(showSpinner = false)
+            }
+        }
+    }
+
+    // ---------------- Local Instant Mode ----------------
+
+    fun enterLocalWorkspace(displayNameInput: String, handleInput: String) {
+        serverPollJob?.cancel()
+        serverSession = null
+        val displayName = displayNameInput.trim().ifBlank { "مستخدم Wasil" }
+        val handle = handleInput.trim().ifBlank { "محلي • بدون خادم" }
+        val localUid = "local_user"
+        val (chats, messages) = LocalWorkspaceSeed.initialChats(localUid, displayName)
+        _uiState.update {
+            it.copy(
+                isSignedIn = true,
+                isLocalMode = true,
+                isNodeServerMode = false,
+                isAdminUser = false,
+                isBusyAuth = false,
+                currentUserId = localUid,
+                currentDisplayName = displayName,
+                currentEmail = handle,
+                chats = chats,
+                communities = LocalWorkspaceSeed.initialCommunities(),
+                selectedChatId = null,
+                messagesByChat = messages,
+                statuses = LocalWorkspaceSeed.initialStatuses(localUid, displayName),
+                broadcasts = LocalWorkspaceSeed.initialBroadcasts(),
+                usersDirectory = LocalWorkspaceSeed.initialUsers(localUid, displayName, handle),
+                calls = LocalWorkspaceSeed.initialCalls(localUid),
+                reports = LocalWorkspaceSeed.initialReports(localUid),
+                auditLogs = LocalWorkspaceSeed.initialAuditLogs(),
+                snackbarMessage = "تم الدخول بالوضع المحلي الفوري — يمكنك ربط خادم Node.js لاحقاً",
+                errorBanner = null
+            )
+        }
+    }
+
+    fun signOut() {
+        serverPollJob?.cancel()
+        serverSession = null
+        val savedUrl = _uiState.value.nodeServerUrl
+        val dark = _uiState.value.isDarkTheme
+        val wp = _uiState.value.wallpaperPreset
+        val fs = _uiState.value.fontScale
+        val privacy = _uiState.value.privacySettings
+        _uiState.value = WasilUiState(
+            nodeServerUrl = savedUrl,
+            isDarkTheme = dark,
+            wallpaperPreset = wp,
+            fontScale = fs,
+            privacySettings = privacy
+        )
+    }
+
+    // ---------------- UI Navigation & Preferences ----------------
+
+    fun toggleTheme() {
+        val next = !_uiState.value.isDarkTheme
+        prefs.edit().putBoolean(KEY_DARK_THEME, next).apply()
+        _uiState.update { it.copy(isDarkTheme = next) }
+    }
+
+    fun setWallpaperPreset(preset: ChatWallpaperPreset) {
+        prefs.edit().putString(KEY_WALLPAPER, preset.name).apply()
+        _uiState.update { it.copy(wallpaperPreset = preset, snackbarMessage = "تم تغيير خلفية الدردشات") }
+    }
+
+    fun setFontScale(scale: AppFontScale) {
+        prefs.edit().putString(KEY_FONT_SCALE, scale.name).apply()
+        _uiState.update { it.copy(fontScale = scale, snackbarMessage = "تم ضبط حجم الخط: ${scale.label}") }
+    }
+
+    fun openSettingsScreen() {
+        _uiState.update { it.copy(showSettingsScreen = true) }
+    }
+
+    fun closeSettingsScreen() {
+        _uiState.update { it.copy(showSettingsScreen = false) }
+    }
+
+    fun clearSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
+    fun clearError() = _uiState.update { it.copy(errorBanner = null) }
+    fun showMessage(msg: String) = _uiState.update { it.copy(snackbarMessage = msg) }
+
+    fun updatePrivacySettings(updated: UserPrivacySettings) {
+        prefs.edit()
+            .putBoolean(KEY_LAST_SEEN, updated.lastSeenVisible)
+            .putBoolean(KEY_READ_RECEIPTS, updated.readReceiptsEnabled)
+            .putString(KEY_ABOUT, updated.aboutText)
+            .putString(KEY_PHONE, updated.phoneLabel)
+            .apply()
+        _uiState.update { it.copy(privacySettings = updated, snackbarMessage = "تم حفظ إعدادات الخصوصية") }
+    }
+
+    fun updateProfile(displayName: String, about: String) {
+        val cleanName = displayName.trim().ifBlank { _uiState.value.currentDisplayName }
+        val cleanAbout = about.trim().ifBlank { _uiState.value.privacySettings.aboutText }
+        val updatedPrivacy = _uiState.value.privacySettings.copy(aboutText = cleanAbout)
+        prefs.edit().putString(KEY_ABOUT, cleanAbout).apply()
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.updateProfile(session, cleanName, cleanAbout)
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(
+                                currentDisplayName = cleanName,
+                                privacySettings = updatedPrivacy,
+                                snackbarMessage = "تم تحديث الملف الشخصي على الخادم"
+                            )
+                        }
+                        syncFromNodeServer()
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(errorBanner = err.localizedMessage) }
                     }
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
+        } else {
+            _uiState.update {
+                it.copy(
+                    currentDisplayName = cleanName,
+                    privacySettings = updatedPrivacy,
+                    snackbarMessage = "تم تحديث الملف الشخصي محلياً"
+                )
+            }
+        }
+    }
+
+    // ---------------- Chats & Communities ----------------
+
+    fun openChat(chatId: String) {
+        val msgs = _uiState.value.messagesByChat[chatId].orEmpty()
+        _uiState.update { cur ->
+            cur.copy(
+                selectedChatId = chatId,
+                showSettingsScreen = false,
+                chats = cur.chats.map { c -> if (c.id == chatId) c.copy(unreadCount = 0L) else c },
+                smartSuggestions = computeSmartReplies(msgs),
+                typingIndicatorText = null
+            )
+        }
+    }
+
+    fun closeChat() {
+        _uiState.update { it.copy(selectedChatId = null, smartSuggestions = emptyList(), typingIndicatorText = null) }
+    }
+
+    fun createChat(title: String, chatType: ChatType, peerName: String = title) {
+        val cleanTitle = title.trim().ifBlank { "محادثة جديدة" }
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.createChat(session, cleanTitle, chatType, emptyList(), peerName)
+                    .onSuccess { newId ->
+                        syncFromNodeServer()
+                        openChat(newId)
+                        _uiState.update { it.copy(snackbarMessage = "تم إنشاء المحادثة على الخادم") }
+                    }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val id = "chat_${UUID.randomUUID().toString().take(8)}"
+        val chat = Chat(
+            id = id,
+            title = cleanTitle,
+            chatType = chatType.name,
+            memberUids = listOf(_uiState.value.currentUserId),
+            peerName = peerName,
+            createdBy = _uiState.value.currentUserId,
+            lastMessageText = "تم إنشاء المحادثة",
+            lastMessageSenderId = _uiState.value.currentUserId,
+            createdAtMs = now,
+            updatedAtMs = now
         )
-
-    private fun activeSenderName(): String =
-        serverSession?.displayName ?: if (isLocalMode) localDisplayName else (auth?.currentUser?.displayName ?: "أنا")
-
-    fun clearActionBanner() {
-        _actionBanner.value = null
+        _uiState.update {
+            it.copy(
+                chats = listOf(chat) + it.chats,
+                messagesByChat = it.messagesByChat + (id to emptyList()),
+                selectedChatId = id,
+                snackbarMessage = "تم إنشاء المحادثة"
+            )
+        }
+        appendAudit("محادثة جديدة", cleanTitle)
     }
 
-    fun selectChat(chatId: String?) {
-        _selectedChatId.value = chatId
-        _smartReplies.value = emptyList()
-        _chatSummaryState.value = null
-        _aiStreamingText.value = null
+    fun createCommunity(name: String, description: String) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        val cleanDesc = description.trim().ifBlank { "مجتمع للتواصل والإعلانات المنظمة." }
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.createCommunity(session, cleanName, cleanDesc)
+                    .onSuccess {
+                        syncFromNodeServer(showSpinner = true)
+                        _uiState.update { it.copy(snackbarMessage = "تم إنشاء المجتمع على الخادم") }
+                    }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val chatId = "comm_chat_${UUID.randomUUID().toString().take(6)}"
+        val announceChat = Chat(
+            id = chatId,
+            title = "إعلانات $cleanName",
+            chatType = ChatType.COMMUNITY.name,
+            memberUids = listOf(_uiState.value.currentUserId),
+            peerName = cleanName,
+            createdBy = _uiState.value.currentUserId,
+            lastMessageText = cleanDesc,
+            lastMessageSenderId = _uiState.value.currentUserId,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        val comm = CommunityInfo(
+            id = "comm_${UUID.randomUUID().toString().take(6)}",
+            name = cleanName,
+            description = cleanDesc,
+            announcementChatId = chatId,
+            linkedGroupIds = emptyList(),
+            memberCount = 1,
+            createdBy = _uiState.value.currentUserId,
+            createdAtMs = now
+        )
+        _uiState.update {
+            it.copy(
+                communities = listOf(comm) + it.communities,
+                chats = listOf(announceChat) + it.chats,
+                messagesByChat = it.messagesByChat + (chatId to listOf(
+                    ChatMessage(
+                        id = "sys_${UUID.randomUUID().toString().take(6)}",
+                        chatId = chatId,
+                        authorUid = _uiState.value.currentUserId,
+                        senderName = _uiState.value.currentDisplayName,
+                        senderRole = SenderRole.SYSTEM.name,
+                        text = "أهلاً بكم في مجتمع \"$cleanName\"! $cleanDesc",
+                        messageType = MessageType.SYSTEM.name,
+                        status = MessageStatus.READ.name,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )),
+                snackbarMessage = "تم إنشاء مجتمع \"$cleanName\""
+            )
+        }
     }
 
-    fun toggleStarMessage(messageId: String) {
-        val current = _starredMessageIds.value
-        _starredMessageIds.value = if (messageId in current) current - messageId else current + messageId
-        _actionBanner.value = if (messageId in current) "تمت إزالة النجمة" else "تم تمييز الرسالة بنجمة ⭐"
+    fun toggleChatPin(chat: Chat) {
+        val next = !chat.pinned
+        _uiState.update { cur ->
+            cur.copy(chats = cur.chats.map { if (it.id == chat.id) it.copy(pinned = next) else it })
+        }
+        serverSession?.let { session ->
+            viewModelScope.launch { WasilNodeServerClient.toggleChatFlags(session, chat.id, pinned = next) }
+        }
+    }
+
+    fun toggleChatMute(chat: Chat) {
+        val next = !chat.muted
+        _uiState.update { cur ->
+            cur.copy(chats = cur.chats.map { if (it.id == chat.id) it.copy(muted = next) else it })
+        }
+        serverSession?.let { session ->
+            viewModelScope.launch { WasilNodeServerClient.toggleChatFlags(session, chat.id, muted = next) }
+        }
+    }
+
+    fun toggleFavoriteChat(chatId: String) {
+        _uiState.update { cur ->
+            val next = if (chatId in cur.favoriteChatIds) cur.favoriteChatIds - chatId else cur.favoriteChatIds + chatId
+            cur.copy(favoriteChatIds = next)
+        }
     }
 
     fun toggleArchiveChat(chatId: String) {
-        val current = _archivedChatIds.value
-        val archiving = chatId !in current
-        _archivedChatIds.value = if (archiving) current + chatId else current - chatId
-        _actionBanner.value = if (archiving) "تم نقل المحادثة إلى الأرشيف" else "تم استعادة المحادثة من الأرشيف"
-    }
-
-    fun setDisappearingDuration(chatId: String, duration: DisappearingDuration) {
-        _disappearingByChat.value = _disappearingByChat.value + (chatId to duration)
-        _actionBanner.value = "الرسائل ذاتية الاختفاء: ${duration.label}"
-        recordAudit("إعداد خصوصية", "تم ضبط الرسائل المؤقتة على (${duration.label})")
-    }
-
-    fun votePoll(messageId: String, optionIndex: Int) {
-        val prevChoice = _userPollChoice.value[messageId]
-        val currentVotes = _pollVotesByMessageId.value[messageId].orEmpty().toMutableMap()
-        if (prevChoice != null && prevChoice != optionIndex) {
-            currentVotes[prevChoice] = ((currentVotes[prevChoice] ?: 1) - 1).coerceAtLeast(0)
+        _uiState.update { cur ->
+            val archived = chatId in cur.archivedChatIds
+            val next = if (archived) cur.archivedChatIds - chatId else cur.archivedChatIds + chatId
+            cur.copy(
+                archivedChatIds = next,
+                snackbarMessage = if (archived) "تم إلغاء أرشفة المحادثة" else "تمت أرشفة المحادثة"
+            )
         }
-        if (prevChoice != optionIndex) {
-            currentVotes[optionIndex] = (currentVotes[optionIndex] ?: 0) + 1
-            _userPollChoice.value = _userPollChoice.value + (messageId to optionIndex)
-        }
-        _pollVotesByMessageId.value = _pollVotesByMessageId.value + (messageId to currentVotes)
     }
 
-    fun sendPoll(chat: Chat, question: String, options: List<String>) {
-        val encoded = PollCodec.encode(question, options)
-        sendMessage(
-            chat = chat,
-            text = encoded,
-            messageType = MessageType.POLL
-        )
-        recordAudit("إنشاء استطلاع", "استطلاع جديد في (${chat.title}): $question")
+    fun markChatUnread(chatId: String) {
+        _uiState.update { cur ->
+            cur.copy(
+                chats = cur.chats.map { c ->
+                    if (c.id == chatId) c.copy(unreadCount = if (c.unreadCount > 0L) 0L else 1L) else c
+                }
+            )
+        }
     }
+
+    fun clearChatMessages(chatId: String) {
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.clearChatMessages(session, chatId)
+                    .onSuccess {
+                        syncFromNodeServer()
+                        _uiState.update { it.copy(snackbarMessage = "تم مسح جميع رسائل المحادثة") }
+                    }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
+            }
+            return
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                messagesByChat = cur.messagesByChat + (chatId to emptyList()),
+                chats = cur.chats.map { if (it.id == chatId) it.copy(lastMessageText = "تم مسح الرسائل") else it },
+                snackbarMessage = "تم مسح جميع رسائل المحادثة"
+            )
+        }
+    }
+
+    fun deleteChat(chatId: String) {
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.deleteChat(session, chatId)
+                    .onSuccess {
+                        if (_uiState.value.selectedChatId == chatId) closeChat()
+                        syncFromNodeServer()
+                        _uiState.update { it.copy(snackbarMessage = "تم حذف المحادثة") }
+                    }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
+            }
+            return
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                chats = cur.chats.filterNot { it.id == chatId },
+                messagesByChat = cur.messagesByChat - chatId,
+                selectedChatId = if (cur.selectedChatId == chatId) null else cur.selectedChatId,
+                snackbarMessage = "تم حذف المحادثة"
+            )
+        }
+    }
+
+    fun setChatDisappearingTimer(chatId: String, hours: Int) {
+        _uiState.update { cur ->
+            cur.copy(
+                disappearingHoursByChat = cur.disappearingHoursByChat + (chatId to hours),
+                snackbarMessage = if (hours == 0) "تم تعطيل الرسائل المؤقتة" else "تم تفعيل الرسائل المؤقتة"
+            )
+        }
+    }
+
+    // ---------------- Messaging ----------------
 
     fun sendMessage(
-        chat: Chat,
+        chatId: String,
         text: String,
         messageType: MessageType = MessageType.TEXT,
         mediaPreview: String? = null,
         voiceDurationSec: Long = 0L,
         replyToText: String? = null,
-        attachedImageForAi: Bitmap? = null,
-        currentHistory: List<ChatMessage> = emptyList()
+        forwarded: Boolean = false
     ) {
-        val senderName = activeSenderName()
-        val config = (serverConfigState.value as? UiState.Success)?.data ?: ServerNodeConfig(userId = currentUserId)
-
-        val blockedWords = config.moderationKeywords.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        if (messageType == MessageType.TEXT && blockedWords.any { text.contains(it, ignoreCase = true) }) {
-            _actionBanner.value = "تم حظر الرسالة بواسطة فلتر الرقابة المفعّل في لوحة التحكم."
-            recordAudit("حظر رسالة تلقائي", "تم رصد كلمة محظورة في محادثة ${chat.title}")
-            return
-        }
-
-        if (isServerMode) {
-            val session = serverSession!!
+        val cleanText = text.trim()
+        if (cleanText.isBlank()) return
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
                 WasilNodeServerClient.sendMessage(
                     session = session,
-                    chatId = chat.id,
-                    text = text,
+                    chatId = chatId,
+                    text = cleanText,
                     messageType = messageType,
                     mediaPreview = mediaPreview,
                     voiceDurationSec = voiceDurationSec,
-                    replyToText = replyToText
+                    replyToText = replyToText,
+                    forwarded = forwarded
                 ).onSuccess {
-                    syncFromNodeServer(session)
-                    if (chat.parsedChatType == ChatType.AI) {
-                        streamAiResponseIntoChat(chat, config.aiPersona, currentHistory, text, attachedImageForAi)
-                    }
+                    syncFromNodeServer()
                 }.onFailure { err ->
-                    _actionBanner.value = "فشل الإرسال للخادم: ${err.localizedMessage ?: "خطأ"}"
+                    _uiState.update { it.copy(errorBanner = err.localizedMessage ?: "فشل إرسال الرسالة") }
                 }
             }
             return
         }
-
-        if (isLocalMode) {
-            val newId = "loc_${UUID.randomUUID().toString().take(8)}"
-            val now = Timestamp.now()
-            val msg = ChatMessage(
-                id = newId,
-                chatId = chat.id,
-                authorUid = currentUserId,
-                senderName = senderName,
-                senderRole = SenderRole.USER.name,
-                text = text.trim(),
-                messageType = messageType.name,
-                mediaPreview = mediaPreview,
-                voiceDurationSec = voiceDurationSec,
-                replyToText = replyToText,
-                status = MessageStatus.READ.name,
-                memberUids = listOf(currentUserId),
-                createdAt = now,
-                updatedAt = now
+        val now = System.currentTimeMillis()
+        val msg = ChatMessage(
+            id = "m_${UUID.randomUUID().toString().take(8)}",
+            chatId = chatId,
+            authorUid = _uiState.value.currentUserId,
+            senderName = _uiState.value.currentDisplayName,
+            senderRole = SenderRole.USER.name,
+            text = cleanText,
+            messageType = messageType.name,
+            mediaPreview = mediaPreview,
+            voiceDurationSec = voiceDurationSec,
+            replyToText = replyToText,
+            forwarded = forwarded,
+            status = MessageStatus.READ.name,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        val preview = when (messageType) {
+            MessageType.POLL -> "📊 استطلاع رأي جديد"
+            MessageType.VOICE -> "🎤 رسالة صوتية (${voiceDurationSec}ث)"
+            MessageType.IMAGE -> "📷 صورة مرفقة"
+            MessageType.LOCATION -> "📍 موقع جغرافي"
+            MessageType.CONTACT -> "👤 جهة اتصال"
+            else -> cleanText.take(90)
+        }
+        _uiState.update { cur ->
+            val updatedList = cur.messagesByChat[chatId].orEmpty() + msg
+            cur.copy(
+                messagesByChat = cur.messagesByChat + (chatId to updatedList),
+                chats = cur.chats.map { c ->
+                    if (c.id == chatId) c.copy(lastMessageText = preview, lastMessageSenderId = cur.currentUserId, updatedAtMs = now)
+                    else c
+                }
             )
-            val prev = _localMessages.value[chat.id].orEmpty()
-            _localMessages.value = _localMessages.value + (chat.id to (prev + msg))
-            val preview = when (messageType) {
-                MessageType.VOICE -> "رسالة صوتية (${voiceDurationSec}ث)"
-                MessageType.IMAGE -> "صورة مرفقة"
-                MessageType.POLL -> "استطلاع رأي جديد"
-                else -> text.trim()
-            }
-            _localChats.value = _localChats.value.map {
-                if (it.id == chat.id) it.copy(lastMessageText = preview, lastMessageSenderId = currentUserId, updatedAt = now, unreadCount = 0L)
-                else it
-            }
+        }
+    }
 
-            if (chat.parsedChatType == ChatType.AI) {
-                viewModelScope.launch {
-                    streamAiResponseIntoChat(chat, config.aiPersona, currentHistory, text, attachedImageForAi)
-                }
+    fun sendPoll(chatId: String, question: String, options: List<String>) {
+        val encoded = PollCodec.encode(question, options)
+        sendMessage(chatId = chatId, text = encoded, messageType = MessageType.POLL)
+    }
+
+    fun sendLocation(chatId: String, title: String, address: String, coordinates: String) {
+        val encoded = LocationCodec.encode(title, address, coordinates)
+        sendMessage(chatId = chatId, text = encoded, messageType = MessageType.LOCATION)
+    }
+
+    fun sendContact(chatId: String, fullName: String, phone: String, note: String) {
+        val encoded = ContactCodec.encode(fullName, phone, note)
+        sendMessage(chatId = chatId, text = encoded, messageType = MessageType.CONTACT)
+    }
+
+    fun forwardMessage(message: ChatMessage, targetChatId: String) {
+        sendMessage(
+            chatId = targetChatId,
+            text = message.text,
+            messageType = message.parsedMessageType,
+            mediaPreview = message.mediaPreview,
+            voiceDurationSec = message.voiceDurationSec,
+            forwarded = true
+        )
+        _uiState.update { it.copy(snackbarMessage = "تمت إعادة توجيه الرسالة") }
+    }
+
+    fun editMessage(chatId: String, messageId: String, newText: String) {
+        val clean = newText.trim()
+        if (clean.isBlank()) return
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.editMessage(session, chatId, messageId, clean)
+                    .onSuccess { syncFromNodeServer() }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
             }
             return
         }
-
-        viewModelScope.launch {
-            val sendRes = firestoreRepo!!.sendMessage(
-                chat = chat,
-                senderName = senderName,
-                senderRole = SenderRole.USER,
-                text = text,
-                messageType = messageType,
-                mediaPreview = mediaPreview,
-                voiceDurationSec = voiceDurationSec,
-                replyToText = replyToText
+        val now = System.currentTimeMillis()
+        _uiState.update { cur ->
+            val updated = cur.messagesByChat[chatId].orEmpty().map { m ->
+                if (m.id == messageId) m.copy(text = clean, edited = true, updatedAtMs = now) else m
+            }
+            val last = updated.lastOrNull()
+            cur.copy(
+                messagesByChat = cur.messagesByChat + (chatId to updated),
+                chats = cur.chats.map { c ->
+                    if (c.id == chatId && last?.id == messageId) c.copy(lastMessageText = clean.take(90), updatedAtMs = now)
+                    else c
+                },
+                snackbarMessage = "تم تعديل الرسالة"
             )
-            sendRes.onFailure { err ->
-                _actionBanner.value = "فشل الإرسال: ${err.localizedMessage ?: "تحقق من الاتصال"}"
-                return@launch
-            }
-
-            if (chat.parsedChatType == ChatType.AI) {
-                streamAiResponseIntoChat(chat, config.aiPersona, currentHistory, text, attachedImageForAi)
-            } else if (config.smartRepliesEnabled && messageType == MessageType.TEXT && text.isNotBlank()) {
-                refreshSmartReplies(currentHistory + ChatMessage(senderName = senderName, text = text))
-            }
         }
     }
 
-    private suspend fun streamAiResponseIntoChat(
-        chat: Chat,
-        persona: String,
-        history: List<ChatMessage>,
-        userPrompt: String,
-        attachedImage: Bitmap?
-    ) {
-        _aiLoading.value = true
-        _aiStreamingText.value = ""
-        try {
-            var finalReply = ""
-            aiRepo.streamAssistantReply(persona, history, userPrompt, attachedImage).collect { partial ->
-                finalReply = partial
-                _aiStreamingText.value = partial
-            }
-            if (finalReply.isNotBlank()) {
-                if (isServerMode && serverSession != null) {
-                    WasilNodeServerClient.sendMessage(
-                        session = serverSession,
-                        chatId = chat.id,
-                        text = finalReply,
-                        messageType = MessageType.TEXT,
-                        mediaPreview = null,
-                        voiceDurationSec = 0L,
-                        replyToText = null
-                    )
-                    syncFromNodeServer(serverSession)
-                } else if (isLocalMode) {
-                    val now = Timestamp.now()
-                    val aiMsg = ChatMessage(
-                        id = "ai_${UUID.randomUUID().toString().take(8)}",
-                        chatId = chat.id,
-                        authorUid = "ai",
-                        senderName = "Wasil AI",
-                        senderRole = SenderRole.AI.name,
-                        text = finalReply,
-                        messageType = MessageType.TEXT.name,
-                        status = MessageStatus.READ.name,
-                        memberUids = listOf(currentUserId),
-                        createdAt = now,
-                        updatedAt = now
-                    )
-                    val prev = _localMessages.value[chat.id].orEmpty()
-                    _localMessages.value = _localMessages.value + (chat.id to (prev + aiMsg))
-                    _localChats.value = _localChats.value.map {
-                        if (it.id == chat.id) it.copy(lastMessageText = finalReply.take(120), lastMessageSenderId = "ai", updatedAt = now)
-                        else it
-                    }
-                } else {
-                    firestoreRepo?.sendMessage(
-                        chat = chat,
-                        senderName = "Wasil AI",
-                        senderRole = SenderRole.AI,
-                        text = finalReply
-                    )
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "AI chat timed out", e)
-            _actionBanner.value = "انتهت مهلة استجابة الذكاء الاصطناعي، حاول مرة أخرى."
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "AI chat failed", e)
-            _actionBanner.value = "تعذر الاتصال بالمساعد الذكي حالياً: ${e.localizedMessage ?: "تحقق من الشبكة"}"
-        } finally {
-            _aiLoading.value = false
-            _aiStreamingText.value = null
-        }
-    }
-
-    fun refreshSmartReplies(messages: List<ChatMessage>) {
-        if (messages.isEmpty()) return
-        viewModelScope.launch {
-            aiRepo.generateSmartReplies(messages).onSuccess { suggestions ->
-                _smartReplies.value = suggestions
-            }
-        }
-    }
-
-    fun summarizeChat(messages: List<ChatMessage>) {
-        val targetLang = (serverConfigState.value as? UiState.Success)?.data?.targetLanguage ?: "Arabic"
-        viewModelScope.launch {
-            _chatSummaryState.value = UiState.Loading
-            aiRepo.summarizeConversation(messages, targetLang)
-                .onSuccess { summary -> _chatSummaryState.value = UiState.Success(summary) }
-                .onFailure { err -> _chatSummaryState.value = UiState.Error(err.localizedMessage ?: "فشل التلخيص") }
-        }
-    }
-
-    fun dismissSummary() {
-        _chatSummaryState.value = null
-    }
-
-    fun translateMessage(message: ChatMessage) {
-        val targetLang = (serverConfigState.value as? UiState.Success)?.data?.targetLanguage ?: "Arabic"
-        viewModelScope.launch {
-            aiRepo.translateMessage(message.text, targetLang)
-                .onSuccess { translated ->
-                    _translatedMessages.value = _translatedMessages.value + (message.id to translated)
-                }
-                .onFailure { err ->
-                    _actionBanner.value = "فشل الترجمة: ${err.localizedMessage ?: "خطأ"}"
-                }
-        }
-    }
-
-    fun reactToMessage(chatId: String, messageId: String, emoji: String) {
-        if (isServerMode && serverSession != null) {
+    fun deleteMessage(chatId: String, messageId: String) {
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
-                WasilNodeServerClient.reactToMessage(serverSession, chatId, messageId, emoji)
-                    .onSuccess { refreshNodeSoon() }
-                    .onFailure { _actionBanner.value = "تعذر إضافة التفاعل" }
+                WasilNodeServerClient.deleteMessage(session, chatId, messageId)
+                    .onSuccess { syncFromNodeServer() }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
             }
             return
         }
-        if (isLocalMode) {
-            val updated = _localMessages.value[chatId].orEmpty().map {
-                if (it.id == messageId) it.copy(reaction = emoji) else it
+        val now = System.currentTimeMillis()
+        _uiState.update { cur ->
+            val updated = cur.messagesByChat[chatId].orEmpty().map { m ->
+                if (m.id == messageId) {
+                    m.copy(deleted = true, text = "تم حذف هذه الرسالة", reaction = null, mediaPreview = null, updatedAtMs = now)
+                } else m
             }
-            _localMessages.value = _localMessages.value + (chatId to updated)
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.reactToMessage(chatId, messageId, emoji)
-                ?.onFailure { _actionBanner.value = "تعذر إضافة التفاعل" }
-        }
-    }
-
-    fun createNewChat(
-        title: String,
-        chatType: ChatType,
-        memberUids: List<String>,
-        peerName: String,
-        onCreated: (String) -> Unit
-    ) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.createChat(serverSession, title, chatType, memberUids, peerName)
-                    .onSuccess { newId ->
-                        syncFromNodeServer(serverSession)
-                        onCreated(newId)
-                    }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "تعذر إنشاء المحادثة" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            val id = "loc_chat_${UUID.randomUUID().toString().take(8)}"
-            val now = Timestamp.now()
-            val chat = Chat(
-                id = id,
-                title = title.ifBlank { "محادثة جديدة" },
-                chatType = chatType.name,
-                memberUids = (memberUids + currentUserId).distinct(),
-                peerName = peerName,
-                createdBy = currentUserId,
-                lastMessageText = "تم إنشاء المحادثة",
-                lastMessageSenderId = currentUserId,
-                createdAt = now,
-                updatedAt = now
+            val last = updated.lastOrNull()
+            cur.copy(
+                messagesByChat = cur.messagesByChat + (chatId to updated),
+                chats = cur.chats.map { c ->
+                    if (c.id == chatId && last?.id == messageId) c.copy(lastMessageText = "تم حذف هذه الرسالة", updatedAtMs = now)
+                    else c
+                },
+                snackbarMessage = "تم حذف الرسالة"
             )
-            _localChats.value = listOf(chat) + _localChats.value
-            _localMessages.value = _localMessages.value + (id to emptyList())
-            recordAudit("محادثة جديدة", "تم إنشاء (${chat.title})")
-            onCreated(id)
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.createChat(title, chatType, memberUids, peerName)
-                ?.onSuccess { newId ->
-                    recordAudit("محادثة جديدة", "تم إنشاء ($title)")
-                    onCreated(newId)
-                }
-                ?.onFailure { err ->
-                    _actionBanner.value = "تعذر إنشاء المحادثة: ${err.localizedMessage ?: "خطأ"}"
-                }
         }
     }
 
-    fun togglePin(chat: Chat) {
-        if (isServerMode && serverSession != null) {
+    fun votePoll(chatId: String, messageId: String, optionIndex: Int) {
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
-                WasilNodeServerClient.toggleChatFlags(serverSession, chat.id, pinned = !chat.pinned)
-                    .onSuccess { refreshNodeSoon() }
+                WasilNodeServerClient.votePoll(session, chatId, messageId, optionIndex)
+                    .onSuccess { syncFromNodeServer() }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
             }
             return
         }
-        if (isLocalMode) {
-            _localChats.value = _localChats.value.map { if (it.id == chat.id) it.copy(pinned = !it.pinned) else it }
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.toggleChatPinMute(chat.id, pinned = !chat.pinned)
+        _uiState.update { cur ->
+            val updated = cur.messagesByChat[chatId].orEmpty().map { m ->
+                if (m.id != messageId) return@map m
+                val votes = m.pollVotes.toMutableMap()
+                m.myVote?.let { prev ->
+                    val prevCount = votes[prev] ?: 0
+                    if (prevCount <= 1) votes.remove(prev) else votes[prev] = prevCount - 1
+                }
+                votes[optionIndex] = (votes[optionIndex] ?: 0) + 1
+                m.copy(pollVotes = votes, myVote = optionIndex)
+            }
+            cur.copy(messagesByChat = cur.messagesByChat + (chatId to updated))
         }
     }
 
-    fun toggleMute(chat: Chat) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.toggleChatFlags(serverSession, chat.id, muted = !chat.muted)
-                    .onSuccess { refreshNodeSoon() }
+    fun reactToMessage(chatId: String, messageId: String, reaction: String) {
+        _uiState.update { cur ->
+            val updated = cur.messagesByChat[chatId].orEmpty().map { m ->
+                if (m.id == messageId) m.copy(reaction = reaction) else m
             }
-            return
+            cur.copy(messagesByChat = cur.messagesByChat + (chatId to updated))
         }
-        if (isLocalMode) {
-            _localChats.value = _localChats.value.map { if (it.id == chat.id) it.copy(muted = !it.muted) else it }
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.toggleChatPinMute(chat.id, muted = !chat.muted)
+        serverSession?.let { session ->
+            viewModelScope.launch {
+                WasilNodeServerClient.reactToMessage(session, chatId, messageId, reaction)
+            }
         }
     }
+
+    fun toggleStarMessage(messageId: String) {
+        _uiState.update { cur ->
+            val next = if (messageId in cur.starredMessageIds) cur.starredMessageIds - messageId else cur.starredMessageIds + messageId
+            cur.copy(
+                starredMessageIds = next,
+                snackbarMessage = if (messageId in next) "تم تمييز الرسالة بنجمة ⭐" else "تمت إزالة النجمة"
+            )
+        }
+    }
+
+    // ---------------- Statuses, Channels, Calls & Reports ----------------
 
     fun postStatus(caption: String, bgColorHex: String) {
-        if (isServerMode && serverSession != null) {
+        val clean = caption.trim()
+        if (clean.isBlank()) return
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
-                WasilNodeServerClient.postStatus(serverSession, caption, bgColorHex)
+                WasilNodeServerClient.postStatus(session, clean, bgColorHex)
                     .onSuccess {
-                        _actionBanner.value = "تم نشر الحالة على خادم Node.js"
-                        refreshNodeSoon()
+                        syncFromNodeServer()
+                        _uiState.update { it.copy(snackbarMessage = "تم نشر حالتك على الخادم") }
                     }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل نشر الحالة" }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
             }
             return
         }
-        val author = activeSenderName()
-        if (isLocalMode) {
-            val now = Timestamp.now()
-            val story = StatusStory(
-                id = "st_${UUID.randomUUID().toString().take(8)}",
-                userId = currentUserId,
-                authorName = author,
-                caption = caption,
-                bgColorHex = bgColorHex,
-                active = true,
-                viewCount = 1L,
-                createdAt = now,
-                updatedAt = now
+        val now = System.currentTimeMillis()
+        val story = StatusStory(
+            id = "st_${UUID.randomUUID().toString().take(8)}",
+            userId = _uiState.value.currentUserId,
+            authorName = _uiState.value.currentDisplayName,
+            caption = clean,
+            bgColorHex = bgColorHex,
+            active = true,
+            viewCount = 1L,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        _uiState.update {
+            it.copy(
+                statuses = listOf(story) + it.statuses,
+                snackbarMessage = "تم نشر الحالة الجديدة"
             )
-            _localStatuses.value = listOf(story) + _localStatuses.value
-            _actionBanner.value = "تم نشر الحالة محلياً"
-            recordAudit("نشر حالة", "تم نشر حالة نصية جديدة")
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.createStatus(author, caption, bgColorHex)
-                ?.onSuccess {
-                    _actionBanner.value = "تم نشر الحالة بنجاح"
-                    recordAudit("نشر حالة", "تم نشر حالة جديدة على السحابة")
-                }
-                ?.onFailure { err -> _actionBanner.value = "فشل نشر الحالة: ${err.localizedMessage}" }
         }
     }
 
     fun markStatusViewed(statusId: String) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.viewStatus(serverSession, statusId).onSuccess { refreshNodeSoon() }
-            }
-            return
-        }
-        if (isLocalMode) {
-            _localStatuses.value = _localStatuses.value.map {
-                if (it.id == statusId) it.copy(viewCount = it.viewCount + 1) else it
-            }
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.incrementStatusView(statusId)
-        }
-    }
-
-    fun startCall(peerId: String, peerName: String, callType: CallType) {
-        _activeCall.value = ActiveCallSession(peerId = peerId, peerName = peerName, callType = callType)
-    }
-
-    fun endCall() {
-        val session = _activeCall.value ?: return
-        _activeCall.value = null
-        val durationSec = ((System.currentTimeMillis() - session.startTimeMs) / 1000L).coerceAtLeast(1L)
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.logCall(
-                    session = serverSession,
-                    peerId = session.peerId,
-                    peerName = session.peerName,
-                    callType = session.callType,
-                    direction = CallDirection.OUTGOING,
-                    durationSeconds = durationSec
-                ).onSuccess { refreshNodeSoon() }
-            }
-            return
-        }
-        if (isLocalMode) {
-            val rec = CallRecord(
-                id = "call_${UUID.randomUUID().toString().take(8)}",
-                userId = currentUserId,
-                peerId = session.peerId,
-                peerName = session.peerName,
-                callType = session.callType.name,
-                direction = CallDirection.OUTGOING.name,
-                durationSeconds = durationSec,
-                createdAt = Timestamp.now()
+        val alreadyViewed = statusId in _uiState.value.viewedStatusIds
+        _uiState.update { cur ->
+            cur.copy(
+                viewedStatusIds = cur.viewedStatusIds + statusId,
+                statuses = cur.statuses.map { s ->
+                    if (!alreadyViewed && s.id == statusId) s.copy(viewCount = s.viewCount + 1L) else s
+                }
             )
-            _localCalls.value = listOf(rec) + _localCalls.value
-            recordAudit("سجل مكالمة", "${session.callType.name} مع ${session.peerName} (${durationSec}ث)")
+        }
+        if (!alreadyViewed) {
+            serverSession?.let { session ->
+                viewModelScope.launch { WasilNodeServerClient.viewStatus(session, statusId) }
+            }
+        }
+    }
+
+    fun replyToStatus(story: StatusStory, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isBlank()) return
+        val existingChat = _uiState.value.chats.firstOrNull {
+            it.title.contains(story.authorName) || it.createdBy == story.userId
+        }
+        val targetChatId = existingChat?.id ?: _uiState.value.chats.firstOrNull()?.id ?: return
+        sendMessage(
+            chatId = targetChatId,
+            text = clean,
+            replyToText = "حالة ${story.authorName}: ${story.caption.take(40)}"
+        )
+        _uiState.update { it.copy(snackbarMessage = "تم إرسال الرد على الحالة") }
+    }
+
+    fun toggleFollowChannel(broadcastId: String) {
+        val session = serverSession
+        if (session != null) {
+            viewModelScope.launch {
+                WasilNodeServerClient.toggleFollowBroadcast(session, broadcastId)
+                    .onSuccess { (following, count) ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                broadcasts = cur.broadcasts.map { b ->
+                                    if (b.id == broadcastId) b.copy(isFollowing = following, followerCount = count) else b
+                                }
+                            )
+                        }
+                    }
+            }
             return
         }
-        viewModelScope.launch {
-            firestoreRepo?.logCall(
-                peerId = session.peerId,
-                peerName = session.peerName,
-                callType = session.callType,
-                direction = CallDirection.OUTGOING,
-                durationSeconds = durationSec
+        _uiState.update { cur ->
+            cur.copy(
+                broadcasts = cur.broadcasts.map { b ->
+                    if (b.id != broadcastId) b
+                    else {
+                        val next = !b.isFollowing
+                        b.copy(isFollowing = next, followerCount = (b.followerCount + if (next) 1 else -1).coerceAtLeast(0))
+                    }
+                }
             )
         }
     }
 
-    fun publishBroadcast(channelName: String, title: String, body: String, priority: BroadcastPriority) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.publishBroadcast(serverSession, channelName, title, body, priority)
-                    .onSuccess {
-                        _actionBanner.value = "تم نشر البث على خادم Node.js"
-                        refreshNodeSoon()
-                    }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            val now = Timestamp.now()
-            val item = BroadcastAnnouncement(
-                id = "bc_${UUID.randomUUID().toString().take(8)}",
-                authorUid = currentUserId,
-                channelName = channelName,
-                title = title,
-                body = body,
-                priority = priority.name,
-                published = true,
-                createdAt = now,
-                updatedAt = now
+    fun startCall(peerName: String, peerId: String, callType: CallType) {
+        _uiState.update {
+            it.copy(
+                activeCall = ActiveCallSession(
+                    peerName = peerName,
+                    peerId = peerId,
+                    callType = callType,
+                    startedAtMs = System.currentTimeMillis()
+                )
             )
-            _localBroadcasts.value = listOf(item) + _localBroadcasts.value
-            _actionBanner.value = "تم نشر البث محلياً"
-            recordAudit("بث رسمي", "[$priority] $title")
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.publishBroadcast(channelName, title, body, priority)
-                ?.onSuccess {
-                    _actionBanner.value = "تم إرسال البث المباشر لجميع المشتركين"
-                    recordAudit("بث رسمي", "[$priority] $title")
-                }
-                ?.onFailure { err -> _actionBanner.value = "فشل نشر البث: ${err.localizedMessage}" }
         }
     }
 
-    fun saveServerConfig(config: ServerNodeConfig) {
-        if (isServerMode && serverSession != null) {
+    fun endActiveCall() {
+        val call = _uiState.value.activeCall ?: return
+        val durationSec = ((System.currentTimeMillis() - call.startedAtMs) / 1000L).coerceAtLeast(1L)
+        _uiState.update { it.copy(activeCall = null) }
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
-                WasilNodeServerClient.saveConfig(serverSession, config)
-                    .onSuccess {
-                        _actionBanner.value = "تم حفظ إعدادات خادم Node.js"
-                        refreshNodeSoon()
-                    }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
+                WasilNodeServerClient.logCall(session, call.peerId, call.peerName, call.callType, CallDirection.OUTGOING, durationSec)
+                syncFromNodeServer()
             }
             return
         }
-        if (isLocalMode) {
-            _localConfig.value = config.copy(updatedAt = Timestamp.now())
-            _actionBanner.value = "تم تحديث إعدادات العقدة المحلية"
-            recordAudit("تحديث الخادم", "تم حفظ إعدادات (${config.nodeName})")
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.saveServerConfig(config)
-                ?.onSuccess {
-                    _actionBanner.value = "تم حفظ إعدادات الخادم والذكاء الاصطناعي"
-                    recordAudit("تحديث الخادم", "تم حفظ إعدادات (${config.nodeName})")
-                }
-                ?.onFailure { err -> _actionBanner.value = "فشل الحفظ: ${err.localizedMessage}" }
-        }
+        val rec = CallRecord(
+            id = "call_${UUID.randomUUID().toString().take(8)}",
+            userId = _uiState.value.currentUserId,
+            peerId = call.peerId,
+            peerName = call.peerName,
+            callType = call.callType.name,
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = durationSec,
+            createdAtMs = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(calls = listOf(rec) + it.calls) }
     }
 
-    fun testAiModeration(sampleText: String, keywords: String) {
-        viewModelScope.launch {
-            _moderationTestState.value = UiState.Loading
-            aiRepo.analyzeModerationText(sampleText, keywords)
-                .onSuccess {
-                    _moderationTestState.value = UiState.Success(it)
-                    recordAudit("فحص أمان AI", "تم فحص نص بنجاح")
-                }
-                .onFailure { err -> _moderationTestState.value = UiState.Error(err.localizedMessage ?: "فشل الفحص") }
-        }
-    }
-
-    fun createReport(targetChatId: String, reason: String, severity: ReportSeverity) {
-        if (isServerMode && serverSession != null) {
+    fun reportChat(chatId: String, reason: String) {
+        val clean = reason.trim().ifBlank { "بلاغ محتوى غير مناسب" }
+        val session = serverSession
+        if (session != null) {
             viewModelScope.launch {
-                WasilNodeServerClient.createReport(serverSession, targetChatId, reason, severity)
+                WasilNodeServerClient.createReport(session, chatId, clean, ReportSeverity.MEDIUM)
                     .onSuccess {
-                        _actionBanner.value = "تم رفع البلاغ إلى لوحة تحكم الويب"
-                        refreshNodeSoon()
+                        syncFromNodeServer()
+                        _uiState.update { it.copy(snackbarMessage = "تم إرسال البلاغ إلى لوحة تحكم الويب") }
                     }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل رفع البلاغ" }
+                    .onFailure { err -> _uiState.update { it.copy(errorBanner = err.localizedMessage) } }
             }
             return
         }
-        if (isLocalMode) {
-            val now = Timestamp.now()
+        val now = System.currentTimeMillis()
+        _uiState.update { cur ->
             val rep = ModerationReport(
                 id = "rep_${UUID.randomUUID().toString().take(8)}",
-                reporterUid = currentUserId,
-                targetChatId = targetChatId,
-                reason = reason,
-                severity = severity.name,
-                status = ReportStatus.OPEN.name,
-                createdAt = now,
-                updatedAt = now
+                reporterUid = cur.currentUserId,
+                targetChatId = chatId,
+                reason = clean,
+                severity = ReportSeverity.MEDIUM.name,
+                status = "OPEN",
+                createdAtMs = now,
+                updatedAtMs = now
             )
-            _localReports.value = listOf(rep) + _localReports.value
-            _actionBanner.value = "تم رفع البلاغ في الوضع المحلي"
-            recordAudit("بلاغ جديد", "($severity) $reason")
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.createReport(targetChatId, reason, severity)
-                ?.onSuccess {
-                    _actionBanner.value = "تم رفع البلاغ إلى لوحة الرقابة"
-                    recordAudit("بلاغ جديد", "($severity) $reason")
-                }
-                ?.onFailure { err -> _actionBanner.value = "فشل رفع البلاغ: ${err.localizedMessage}" }
+            cur.copy(
+                reports = listOf(rep) + cur.reports,
+                snackbarMessage = "تم تسجيل البلاغ محلياً"
+            )
         }
     }
 
-    fun updateReportStatus(reportId: String, status: ReportStatus) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.updateReportStatus(serverSession, reportId, status)
-                    .onSuccess {
-                        _actionBanner.value = "تم تحديث حالة البلاغ على الخادم"
-                        refreshNodeSoon()
-                    }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            _localReports.value = _localReports.value.map {
-                if (it.id == reportId) it.copy(status = status.name) else it
-            }
-            recordAudit("تحديث بلاغ", "تم تغيير حالة البلاغ إلى ${status.name}")
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.updateReportStatus(reportId, status)
-                ?.onSuccess {
-                    _actionBanner.value = "تم تحديث حالة البلاغ"
-                    recordAudit("تحديث بلاغ", "الحالة الجديدة: ${status.name}")
-                }
-                ?.onFailure { _actionBanner.value = "تحديث الحالة متاح لمسؤول النظام فقط" }
+    fun exportStarredMessages(): List<Pair<String, ChatMessage>> {
+        val starred = _uiState.value.starredMessageIds
+        if (starred.isEmpty()) return emptyList()
+        val titlesById = _uiState.value.chats.associate { it.id to it.title }
+        return _uiState.value.messagesByChat.flatMap { (chatId, list) ->
+            val title = titlesById[chatId] ?: "محادثة"
+            list.filter { it.id in starred && !it.deleted }.map { title to it }
         }
     }
 
-    fun toggleUserVerified(user: PublicUser) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.toggleUserFlags(serverSession, user.userId, verified = !user.verified)
-                    .onSuccess { refreshNodeSoon() }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            _localUsers.value = _localUsers.value.map {
-                if (it.userId == user.userId) it.copy(verified = !it.verified) else it
-            }
-            recordAudit("توثيق مستخدم", user.displayName)
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.adminToggleUserFlags(user.userId, verified = !user.verified)
-                ?.onSuccess { _actionBanner.value = "تم تحديث شارة التوثيق" }
-                ?.onFailure { _actionBanner.value = "توثيق المستخدمين يتطلب صلاحية المسؤول العام" }
-        }
-    }
-
-    fun toggleUserBanned(user: PublicUser) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.toggleUserFlags(serverSession, user.userId, banned = !user.banned)
-                    .onSuccess { refreshNodeSoon() }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "يتطلب صلاحية المسؤول" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            _localUsers.value = _localUsers.value.map {
-                if (it.userId == user.userId) it.copy(banned = !it.banned) else it
-            }
-            recordAudit("تحديث حظر", user.displayName)
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.adminToggleUserFlags(user.userId, banned = !user.banned)
-                ?.onSuccess { _actionBanner.value = if (!user.banned) "تم حظر المستخدم" else "تم فك الحظر" }
-                ?.onFailure { _actionBanner.value = "إدارة الحظر تتطلب صلاحية المسؤول العام" }
-        }
-    }
-
-    fun updateProfile(displayName: String, about: String) {
-        if (isServerMode && serverSession != null) {
-            viewModelScope.launch {
-                WasilNodeServerClient.updateProfile(serverSession, displayName, about)
-                    .onSuccess {
-                        _actionBanner.value = "تم تحديث الملف الشخصي على الخادم"
-                        refreshNodeSoon()
-                    }
-                    .onFailure { err -> _actionBanner.value = err.localizedMessage ?: "فشل التحديث" }
-            }
-            return
-        }
-        if (isLocalMode) {
-            _localUsers.value = _localUsers.value.map {
-                if (it.userId == currentUserId) it.copy(displayName = displayName, about = about) else it
-            }
-            _actionBanner.value = "تم تحديث الملف الشخصي محلياً"
-            return
-        }
-        viewModelScope.launch {
-            firestoreRepo?.updateOwnProfile(displayName, about)
-                ?.onSuccess { _actionBanner.value = "تم تحديث الملف الشخصي" }
-                ?.onFailure { err -> _actionBanner.value = "فشل التحديث: ${err.localizedMessage}" }
-        }
+    override fun onCleared() {
+        serverPollJob?.cancel()
+        super.onCleared()
     }
 }

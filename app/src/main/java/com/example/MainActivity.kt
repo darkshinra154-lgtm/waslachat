@@ -4,35 +4,37 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.OfflineBolt
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Update
-import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Chat
-import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,606 +47,400 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.core.UiState
-import com.example.core.authStateFlow
-import android.content.Intent
-import android.net.Uri
-import com.example.core.configureAppCheck
-import com.example.core.signOut
-import com.example.data.model.Chat
-import com.example.data.model.DisappearingDuration
-import com.example.data.repository.ServerAuthSession
-import com.example.data.repository.WasilAiRepository
-import com.example.data.repository.WasilFirestoreRepository
 import com.example.ui.screens.ActiveCallOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallsTabScreen
 import com.example.ui.screens.ChatRoomScreen
 import com.example.ui.screens.ChatsTabScreen
-import com.example.ui.screens.ControlPanelScreen
+import com.example.ui.screens.CommunitiesTabScreen
+import com.example.ui.screens.SettingsAndServerScreen
 import com.example.ui.screens.UpdatesTabScreen
-import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.WasilChatTheme
 import com.example.ui.theme.WasilEmerald
+import com.example.ui.theme.WasilEmeraldDark
+import com.example.ui.viewmodel.WasilUiState
 import com.example.ui.viewmodel.WasilViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-
-private enum class MainTab(
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val testTag: String
-) {
-    CHATS("الدردشات", Icons.Filled.Chat, Icons.Outlined.Chat, "tab_chats"),
-    UPDATES("المستجدات", Icons.Filled.Update, Icons.Outlined.Update, "tab_updates"),
-    CALLS("المكالمات", Icons.Filled.Call, Icons.Outlined.Call, "tab_calls"),
-    CONTROL("لوحة التحكم", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "tab_control")
-}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent BEFORE Compose UI or ViewModels
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
         setContent {
-            val systemDark = isSystemInDarkTheme()
-            var darkThemeOverride by remember { mutableStateOf<Boolean?>(null) }
-            val useDark = darkThemeOverride ?: systemDark
+            val viewModel: WasilViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            WasilChatTheme(darkTheme = useDark) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    AppContent(
-                        isDarkTheme = useDark,
-                        onToggleTheme = { darkThemeOverride = !useDark }
-                    )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                WasilChatTheme(darkTheme = uiState.isDarkTheme) {
+                    WasilAppRoot(uiState = uiState, viewModel = viewModel)
                 }
             }
         }
     }
 }
 
+private data class MainTabItem(val title: String, val icon: ImageVector, val testTag: String)
+
 @Composable
-fun AppContent(
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    auth: FirebaseAuth = Firebase.auth
-) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    var localSession by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var serverSession by remember { mutableStateOf<ServerAuthSession?>(null) }
+private fun WasilAppRoot(uiState: WasilUiState, viewModel: WasilViewModel) {
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(currentUser) {
-        if (currentUser != null) {
-            localSession = null
-            serverSession = null
+    LaunchedEffect(uiState.snackbarMessage) {
+        uiState.snackbarMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearSnackbar()
         }
     }
 
-    when {
-        serverSession != null -> {
-            val session = serverSession!!
-            val sessionKey = "srv_${session.userId}_${session.baseUrl}"
-            key(sessionKey) {
-                val viewModel: WasilViewModel = viewModel(
-                    key = sessionKey,
-                    factory = viewModelFactory {
-                        initializer {
-                            WasilViewModel(
-                                firestoreRepo = null,
-                                aiRepo = WasilAiRepository(),
-                                currentUserId = session.userId,
-                                auth = null,
-                                isLocalMode = false,
-                                serverSession = session
-                            )
-                        }
-                    }
-                )
-                WasilMainShell(
-                    currentUserId = session.userId,
-                    viewModel = viewModel,
-                    isDarkTheme = isDarkTheme,
-                    onToggleTheme = onToggleTheme,
-                    onExitLocalMode = { serverSession = null }
-                )
+    LaunchedEffect(uiState.errorBanner) {
+        if (uiState.isSignedIn) {
+            uiState.errorBanner?.let {
+                snackbarHostState.showSnackbar(it)
+                viewModel.clearError()
             }
-        }
-        currentUser != null -> {
-            val uid = currentUser!!.uid
-            key(uid) {
-                val viewModel: WasilViewModel = viewModel(
-                    key = uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY]) {
-                                "APPLICATION_KEY missing from CreationExtras"
-                            }
-                            val dbId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(dbId)
-                            WasilViewModel(
-                                firestoreRepo = WasilFirestoreRepository(db, auth),
-                                aiRepo = WasilAiRepository(),
-                                currentUserId = uid,
-                                auth = auth,
-                                isLocalMode = false
-                            )
-                        }
-                    }
-                )
-                WasilMainShell(
-                    currentUserId = uid,
-                    viewModel = viewModel,
-                    isDarkTheme = isDarkTheme,
-                    onToggleTheme = onToggleTheme,
-                    onExitLocalMode = {}
-                )
-            }
-        }
-        localSession != null -> {
-            val (displayName, handle) = localSession!!
-            val sessionKey = "local_${displayName}_$handle"
-            key(sessionKey) {
-                val viewModel: WasilViewModel = viewModel(
-                    key = sessionKey,
-                    factory = viewModelFactory {
-                        initializer {
-                            WasilViewModel(
-                                firestoreRepo = null,
-                                aiRepo = WasilAiRepository(),
-                                currentUserId = "local_user",
-                                auth = null,
-                                isLocalMode = true,
-                                localDisplayName = displayName,
-                                localHandle = handle
-                            )
-                        }
-                    }
-                )
-                WasilMainShell(
-                    currentUserId = "local_user",
-                    viewModel = viewModel,
-                    isDarkTheme = isDarkTheme,
-                    onToggleTheme = onToggleTheme,
-                    onExitLocalMode = { localSession = null }
-                )
-            }
-        }
-        else -> {
-            AuthScreen(
-                onAuthSuccess = { },
-                onEnterLocalMode = { name, handle ->
-                    localSession = name to handle
-                },
-                onEnterServerMode = { session ->
-                    serverSession = session
-                }
-            )
         }
     }
+
+    if (!uiState.isSignedIn) {
+        AuthScreen(
+            uiState = uiState,
+            onCheckServer = { viewModel.checkNodeServerHealth(it) },
+            onServerAuth = { url, name, id, pass, isReg ->
+                viewModel.authenticateWithNodeServer(url, name, id, pass, isReg)
+            },
+            onEnterLocal = { name, handle -> viewModel.enterLocalWorkspace(name, handle) },
+            onDismissError = { viewModel.clearError() },
+            onNotify = { viewModel.showMessage(it) }
+        )
+        return
+    }
+
+    if (uiState.activeCall != null) {
+        ActiveCallOverlay(
+            call = uiState.activeCall,
+            onEndCall = { viewModel.endActiveCall() }
+        )
+        return
+    }
+
+    if (uiState.showSettingsScreen) {
+        SettingsAndServerScreen(
+            uiState = uiState,
+            starredMessages = viewModel.exportStarredMessages(),
+            onBack = { viewModel.closeSettingsScreen() },
+            onUpdateProfile = { name, about -> viewModel.updateProfile(name, about) },
+            onUpdatePrivacy = { viewModel.updatePrivacySettings(it) },
+            onToggleTheme = { viewModel.toggleTheme() },
+            onSetWallpaper = { viewModel.setWallpaperPreset(it) },
+            onSetFontScale = { viewModel.setFontScale(it) },
+            onSyncNow = { viewModel.syncFromNodeServer(showSpinner = true) },
+            onSignOut = { viewModel.signOut() },
+            onNotify = { viewModel.showMessage(it) }
+        )
+        return
+    }
+
+    MainWhatsAppShell(
+        uiState = uiState,
+        viewModel = viewModel,
+        snackbarHostState = snackbarHostState
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WasilMainShell(
-    currentUserId: String,
+private fun MainWhatsAppShell(
+    uiState: WasilUiState,
     viewModel: WasilViewModel,
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    onExitLocalMode: () -> Unit
+    snackbarHostState: SnackbarHostState
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showNewChatDialog by remember { mutableStateOf(false) }
 
-    val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
-    val publicUsersState by viewModel.publicUsersState.collectAsStateWithLifecycle()
-    val statusesState by viewModel.statusesState.collectAsStateWithLifecycle()
-    val broadcastsState by viewModel.broadcastsState.collectAsStateWithLifecycle()
-    val callLogsState by viewModel.callLogsState.collectAsStateWithLifecycle()
-    val serverConfigState by viewModel.serverConfigState.collectAsStateWithLifecycle()
-    val reportsState by viewModel.reportsState.collectAsStateWithLifecycle()
-    val selectedChatId by viewModel.selectedChatId.collectAsStateWithLifecycle()
-    val selectedMessagesState by viewModel.selectedMessagesState.collectAsStateWithLifecycle()
-    val smartReplies by viewModel.smartReplies.collectAsStateWithLifecycle()
-    val aiStreamingText by viewModel.aiStreamingText.collectAsStateWithLifecycle()
-    val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
-    val chatSummaryState by viewModel.chatSummaryState.collectAsStateWithLifecycle()
-    val translatedMessages by viewModel.translatedMessages.collectAsStateWithLifecycle()
-    val starredMessageIds by viewModel.starredMessageIds.collectAsStateWithLifecycle()
-    val archivedChatIds by viewModel.archivedChatIds.collectAsStateWithLifecycle()
-    val disappearingByChat by viewModel.disappearingByChat.collectAsStateWithLifecycle()
-    val pollVotesByMessageId by viewModel.pollVotesByMessageId.collectAsStateWithLifecycle()
-    val userPollChoice by viewModel.userPollChoice.collectAsStateWithLifecycle()
-    val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
-    val moderationTestState by viewModel.moderationTestState.collectAsStateWithLifecycle()
-    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
-    val actionBanner by viewModel.actionBanner.collectAsStateWithLifecycle()
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(actionBanner) {
-        if (!actionBanner.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(actionBanner!!)
-            viewModel.clearActionBanner()
-        }
+    val unreadChatsCount = remember(uiState.chats, uiState.archivedChatIds) {
+        uiState.chats.count { it.unreadCount > 0L && it.id !in uiState.archivedChatIds }
     }
 
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    val activeTab = MainTab.entries[selectedTabIndex]
+    val tabs = remember {
+        listOf(
+            MainTabItem("الدردشات", Icons.Default.Chat, "tab_chats"),
+            MainTabItem("المستجدات", Icons.Default.Update, "tab_updates"),
+            MainTabItem("المجتمعات", Icons.Default.Groups, "tab_communities"),
+            MainTabItem("المكالمات", Icons.Default.Call, "tab_calls")
+        )
+    }
 
-    val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
-    val selectedChat: Chat? = chatsList.firstOrNull { it.id == selectedChatId }
+    val selectedChat = remember(uiState.selectedChatId, uiState.chats) {
+        uiState.chats.firstOrNull { it.id == uiState.selectedChatId }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isExpandedWidth = maxWidth >= 840.dp
+        val isWideScreen = maxWidth >= 840.dp
 
-        // Compact phone full-screen ChatRoom mode
-        if (!isExpandedWidth && selectedChat != null) {
+        if (!isWideScreen && selectedChat != null) {
             ChatRoomScreen(
+                uiState = uiState,
                 chat = selectedChat,
-                messagesState = selectedMessagesState,
-                currentUserId = currentUserId,
-                smartReplies = smartReplies,
-                aiStreamingText = aiStreamingText,
-                aiLoading = aiLoading,
-                chatSummaryState = chatSummaryState,
-                translatedMessages = translatedMessages,
-                starredMessageIds = starredMessageIds,
-                disappearingDuration = disappearingByChat[selectedChat.id] ?: DisappearingDuration.OFF,
-                pollVotesByMessageId = pollVotesByMessageId,
-                userPollChoice = userPollChoice,
-                showBackButton = true,
-                onBack = { viewModel.selectChat(null) },
-                onSendMessage = { text, type, media, voiceSec, replyTo, bmp, history ->
-                    viewModel.sendMessage(selectedChat, text, type, media, voiceSec, replyTo, bmp, history)
+                messages = uiState.messagesByChat[selectedChat.id].orEmpty(),
+                onBack = { viewModel.closeChat() },
+                onSendMessage = { txt, type, media, sec, reply ->
+                    viewModel.sendMessage(selectedChat.id, txt, type, media, sec, reply)
                 },
-                onSendPoll = { q, opts -> viewModel.sendPoll(selectedChat, q, opts) },
-                onVotePoll = { msgId, idx -> viewModel.votePoll(msgId, idx) },
-                onToggleStar = { msgId -> viewModel.toggleStarMessage(msgId) },
-                onSetDisappearing = { dur -> viewModel.setDisappearingDuration(selectedChat.id, dur) },
-                onReact = { msgId, emoji -> viewModel.reactToMessage(selectedChat.id, msgId, emoji) },
-                onTranslate = { msg -> viewModel.translateMessage(msg) },
-                onSummarize = { msgs -> viewModel.summarizeChat(msgs) },
-                onDismissSummary = { viewModel.dismissSummary() },
-                onTogglePin = { viewModel.togglePin(selectedChat) },
-                onToggleMute = { viewModel.toggleMute(selectedChat) },
-                onStartCall = { callType -> viewModel.startCall(selectedChat.id, selectedChat.title, callType) },
-                onReportChat = { reason, severity -> viewModel.createReport(selectedChat.id, reason, severity) }
+                onSendPoll = { q, opts -> viewModel.sendPoll(selectedChat.id, q, opts) },
+                onSendLocation = { t, a, c -> viewModel.sendLocation(selectedChat.id, t, a, c) },
+                onSendContact = { n, p, nt -> viewModel.sendContact(selectedChat.id, n, p, nt) },
+                onForwardMessage = { m, dest -> viewModel.forwardMessage(m, dest) },
+                onEditMessage = { id, txt -> viewModel.editMessage(selectedChat.id, id, txt) },
+                onDeleteMessage = { id -> viewModel.deleteMessage(selectedChat.id, id) },
+                onVotePoll = { id, idx -> viewModel.votePoll(selectedChat.id, id, idx) },
+                onReactMessage = { id, e -> viewModel.reactToMessage(selectedChat.id, id, e) },
+                onToggleStar = { id -> viewModel.toggleStarMessage(id) },
+                onStartCall = { type -> viewModel.startCall(selectedChat.title, selectedChat.id, type) },
+                onTogglePin = { viewModel.toggleChatPin(selectedChat) },
+                onToggleMute = { viewModel.toggleChatMute(selectedChat) },
+                onClearChat = { viewModel.clearChatMessages(selectedChat.id) },
+                onSetDisappearing = { h -> viewModel.setChatDisappearingTimer(selectedChat.id, h) },
+                onSetWallpaper = { wp -> viewModel.setWallpaperPreset(wp) },
+                onReportChat = { reason -> viewModel.reportChat(selectedChat.id, reason) },
+                onNotify = { viewModel.showMessage(it) }
             )
-        } else {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "WasilChat",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WasilEmerald
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = activeTab.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        actions = {
+            return@BoxWithConstraints
+        }
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    title = {
+                        Text(
+                            text = when (selectedTab) {
+                                0 -> "WasilChat"
+                                1 -> "المستجدات"
+                                2 -> "المجتمعات"
+                                else -> "المكالمات"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    actions = {
+                        if (uiState.isNodeServerMode) {
                             IconButton(
-                                onClick = onToggleTheme,
-                                modifier = Modifier.testTag("toggle_theme_button")
+                                onClick = { viewModel.syncFromNodeServer(showSpinner = true) },
+                                modifier = Modifier.testTag("topbar_sync_button")
                             ) {
-                                Icon(
-                                    imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                    contentDescription = "تبديل المظهر"
-                                )
+                                Icon(Icons.Default.Sync, contentDescription = "مزامنة الخادم", tint = WasilEmerald)
                             }
-                            IconButton(
-                                onClick = { selectedTabIndex = MainTab.CONTROL.ordinal },
-                                modifier = Modifier.testTag("quick_control_panel_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AdminPanelSettings,
-                                    contentDescription = "لوحة التحكم والخادم",
-                                    tint = if (activeTab == MainTab.CONTROL) WasilEmerald else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        windowInsets = WindowInsets.statusBars
-                    )
-                },
-                bottomBar = {
-                    if (!isExpandedWidth) {
-                        NavigationBar(windowInsets = WindowInsets.navigationBars) {
-                            MainTab.entries.forEachIndexed { index, tab ->
-                                val selected = selectedTabIndex == index
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { selectedTabIndex = index },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag(tab.testTag)
-                                )
-                            }
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleTheme() },
+                            modifier = Modifier.testTag("topbar_theme_toggle")
+                        ) {
+                            Icon(
+                                if (uiState.isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "تبديل المظهر"
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.openSettingsScreen() },
+                            modifier = Modifier.testTag("topbar_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات والخادم")
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!isWideScreen) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        tabs.forEachIndexed { idx, item ->
+                            NavigationBarItem(
+                                selected = selectedTab == idx,
+                                onClick = { selectedTab = idx },
+                                icon = {
+                                    if (idx == 0 && unreadChatsCount > 0) {
+                                        BadgedBox(badge = { Badge { Text(unreadChatsCount.toString()) } }) {
+                                            Icon(item.icon, contentDescription = item.title)
+                                        }
+                                    } else {
+                                        Icon(item.icon, contentDescription = item.title)
+                                    }
+                                },
+                                label = { Text(item.title, fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Normal) },
+                                modifier = Modifier.testTag(item.testTag)
+                            )
                         }
                     }
                 }
-            ) { innerPadding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (viewModel.isServerMode) {
-                        val baseUrl = viewModel.serverSession?.baseUrl.orEmpty()
-                        Surface(
-                            color = WasilEmerald.copy(alpha = 0.16f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "متصل بخادم Node.js + قاعدة JSON",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) {
-                                    TextButton(onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl)))
-                                        }
-                                    }) {
-                                        Text("فتح الموقع", color = WasilEmerald)
-                                    }
-                                }
-                                TextButton(onClick = onExitLocalMode) {
-                                    Text("خروج")
-                                }
-                            }
-                        }
-                    } else if (viewModel.isLocalMode) {
-                        Surface(
-                            color = AmberWarn.copy(alpha = 0.16f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.OfflineBolt,
-                                    contentDescription = null,
-                                    tint = AmberWarn
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "الوضع المحلي نشط (معزول عن السحابة)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = onExitLocalMode,
-                                    modifier = Modifier.testTag("banner_connect_cloud_button")
-                                ) {
-                                    Text("تسجيل بـ Google", color = WasilEmerald)
-                                }
-                            }
-                        }
-                    }
-
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (isExpandedWidth) {
-                            NavigationRail(
-                                modifier = Modifier.fillMaxHeight()
-                            ) {
-                                MainTab.entries.forEachIndexed { index, tab ->
-                                    val selected = selectedTabIndex == index
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { selectedTabIndex = index },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
-                                        },
-                                        label = { Text(tab.label) },
-                                        modifier = Modifier.testTag(tab.testTag)
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            when (activeTab) {
-                                MainTab.CHATS -> {
-                                    if (isExpandedWidth) {
-                                        Row(modifier = Modifier.fillMaxSize()) {
-                                            Box(modifier = Modifier.weight(0.42f).fillMaxHeight()) {
-                                                ChatsTabScreen(
-                                                    chatsState = chatsState,
-                                                    publicUsersState = publicUsersState,
-                                                    broadcastsState = broadcastsState,
-                                                    currentUserId = currentUserId,
-                                                    selectedChatId = selectedChatId,
-                                                    archivedChatIds = archivedChatIds,
-                                                    onToggleArchive = { viewModel.toggleArchiveChat(it) },
-                                                    onSelectChat = { viewModel.selectChat(it.id) },
-                                                    onCreateChat = { title, type, members, peer ->
-                                                        viewModel.createNewChat(title, type, members, peer) { newId ->
-                                                            viewModel.selectChat(newId)
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                            Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
-                                                if (selectedChat != null) {
-                                                    ChatRoomScreen(
-                                                        chat = selectedChat,
-                                                        messagesState = selectedMessagesState,
-                                                        currentUserId = currentUserId,
-                                                        smartReplies = smartReplies,
-                                                        aiStreamingText = aiStreamingText,
-                                                        aiLoading = aiLoading,
-                                                        chatSummaryState = chatSummaryState,
-                                                        translatedMessages = translatedMessages,
-                                                        starredMessageIds = starredMessageIds,
-                                                        disappearingDuration = disappearingByChat[selectedChat.id] ?: DisappearingDuration.OFF,
-                                                        pollVotesByMessageId = pollVotesByMessageId,
-                                                        userPollChoice = userPollChoice,
-                                                        showBackButton = false,
-                                                        onBack = { viewModel.selectChat(null) },
-                                                        onSendMessage = { text, type, media, voiceSec, replyTo, bmp, history ->
-                                                            viewModel.sendMessage(selectedChat, text, type, media, voiceSec, replyTo, bmp, history)
-                                                        },
-                                                        onSendPoll = { q, opts -> viewModel.sendPoll(selectedChat, q, opts) },
-                                                        onVotePoll = { msgId, idx -> viewModel.votePoll(msgId, idx) },
-                                                        onToggleStar = { msgId -> viewModel.toggleStarMessage(msgId) },
-                                                        onSetDisappearing = { dur -> viewModel.setDisappearingDuration(selectedChat.id, dur) },
-                                                        onReact = { msgId, emoji -> viewModel.reactToMessage(selectedChat.id, msgId, emoji) },
-                                                        onTranslate = { msg -> viewModel.translateMessage(msg) },
-                                                        onSummarize = { msgs -> viewModel.summarizeChat(msgs) },
-                                                        onDismissSummary = { viewModel.dismissSummary() },
-                                                        onTogglePin = { viewModel.togglePin(selectedChat) },
-                                                        onToggleMute = { viewModel.toggleMute(selectedChat) },
-                                                        onStartCall = { callType -> viewModel.startCall(selectedChat.id, selectedChat.title, callType) },
-                                                        onReportChat = { reason, severity -> viewModel.createReport(selectedChat.id, reason, severity) }
-                                                    )
-                                                } else {
-                                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            text = "اختر محادثة لبدء التواصل الذكي",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        ChatsTabScreen(
-                                            chatsState = chatsState,
-                                            publicUsersState = publicUsersState,
-                                            broadcastsState = broadcastsState,
-                                            currentUserId = currentUserId,
-                                            selectedChatId = selectedChatId,
-                                            archivedChatIds = archivedChatIds,
-                                            onToggleArchive = { viewModel.toggleArchiveChat(it) },
-                                            onSelectChat = { viewModel.selectChat(it.id) },
-                                            onCreateChat = { title, type, members, peer ->
-                                                viewModel.createNewChat(title, type, members, peer) { newId ->
-                                                    viewModel.selectChat(newId)
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                                MainTab.UPDATES -> UpdatesTabScreen(
-                                    statusesState = statusesState,
-                                    broadcastsState = broadcastsState,
-                                    onPostStatus = { caption, hex -> viewModel.postStatus(caption, hex) },
-                                    onViewStatus = { viewModel.markStatusViewed(it.id) }
-                                )
-                                MainTab.CALLS -> CallsTabScreen(
-                                    callLogsState = callLogsState,
-                                    publicUsersState = publicUsersState,
-                                    currentUserId = currentUserId,
-                                    onStartCall = { id, name, type -> viewModel.startCall(id, name, type) }
-                                )
-                                MainTab.CONTROL -> ControlPanelScreen(
-                                    isAdminOperator = viewModel.isAdminOperator,
-                                    isLocalMode = viewModel.isLocalMode,
-                                    serverBaseUrl = viewModel.serverSession?.baseUrl,
-                                    currentUserId = currentUserId,
-                                    chatsState = chatsState,
-                                    publicUsersState = publicUsersState,
-                                    statusesState = statusesState,
-                                    broadcastsState = broadcastsState,
-                                    reportsState = reportsState,
-                                    auditLogs = auditLogs,
-                                    serverConfigState = serverConfigState,
-                                    moderationTestState = moderationTestState,
-                                    onSaveServerConfig = { viewModel.saveServerConfig(it) },
-                                    onPublishBroadcast = { ch, t, b, p -> viewModel.publishBroadcast(ch, t, b, p) },
-                                    onTestAiModeration = { s, k -> viewModel.testAiModeration(s, k) },
-                                    onUpdateReportStatus = { id, st -> viewModel.updateReportStatus(id, st) },
-                                    onToggleUserVerified = { viewModel.toggleUserVerified(it) },
-                                    onToggleUserBanned = { viewModel.toggleUserBanned(it) },
-                                    onUpdateOwnProfile = { n, a -> viewModel.updateProfile(n, a) },
-                                    onExitLocalToSignIn = onExitLocalMode,
-                                    onSignOut = {
-                                        if (viewModel.isLocalMode || viewModel.isServerMode) {
-                                            onExitLocalMode()
-                                        } else {
-                                            signOut(credentialManager, scope)
-                                        }
-                                    }
-                                )
-                            }
-                        }
+            },
+            floatingActionButton = {
+                if (selectedTab == 0) {
+                    FloatingActionButton(
+                        onClick = { showNewChatDialog = true },
+                        containerColor = WasilEmerald,
+                        contentColor = WasilEmeraldDark,
+                        modifier = Modifier.testTag("new_chat_fab")
+                    ) {
+                        Icon(Icons.Default.AddComment, contentDescription = "محادثة جديدة")
                     }
                 }
             }
-        }
+        ) { padding ->
+            Row(modifier = Modifier.fillMaxSize().padding(padding)) {
+                if (isWideScreen) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        Spacer(Modifier.size(12.dp))
+                        tabs.forEachIndexed { idx, item ->
+                            NavigationRailItem(
+                                selected = selectedTab == idx,
+                                onClick = { selectedTab = idx },
+                                icon = { Icon(item.icon, contentDescription = item.title) },
+                                label = { Text(item.title) }
+                            )
+                        }
+                    }
+                }
 
-        if (activeCall != null) {
-            ActiveCallOverlay(
-                session = activeCall!!,
-                onEndCall = { viewModel.endCall() }
-            )
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Surface(
+                        color = if (uiState.isNodeServerMode)
+                            WasilEmerald.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.openSettingsScreen() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (uiState.isNodeServerMode) WasilEmerald else MaterialTheme.colorScheme.onSurfaceVariant)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    if (uiState.isNodeServerMode) "خادم Node.js متصل • ${uiState.nodeServerUrl}"
+                                    else "الوضع المحلي الفوري • اضغط للإعدادات والربط بخادم Node.js",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                    when (selectedTab) {
+                        0 -> {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = if (isWideScreen) Modifier.weight(0.42f) else Modifier.fillMaxSize()) {
+                                    ChatsTabScreen(
+                                        uiState = uiState,
+                                        searchQuery = searchQuery,
+                                        onSearchChange = { searchQuery = it },
+                                        onChatClick = { viewModel.openChat(it) },
+                                        onTogglePin = { viewModel.toggleChatPin(it) },
+                                        onToggleMute = { viewModel.toggleChatMute(it) },
+                                        onToggleFavorite = { viewModel.toggleFavoriteChat(it) },
+                                        onToggleArchive = { viewModel.toggleArchiveChat(it) },
+                                        onMarkUnread = { viewModel.markChatUnread(it) },
+                                        onDeleteChat = { viewModel.deleteChat(it) },
+                                        showNewChatDialog = showNewChatDialog,
+                                        onDismissNewChatDialog = { showNewChatDialog = false },
+                                        onCreateChat = { title, type, peer -> viewModel.createChat(title, type, peer) }
+                                    )
+                                }
+                                if (isWideScreen) {
+                                    Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
+                                        if (selectedChat != null) {
+                                            ChatRoomScreen(
+                                                uiState = uiState,
+                                                chat = selectedChat,
+                                                messages = uiState.messagesByChat[selectedChat.id].orEmpty(),
+                                                onBack = { viewModel.closeChat() },
+                                                onSendMessage = { txt, type, media, sec, reply ->
+                                                    viewModel.sendMessage(selectedChat.id, txt, type, media, sec, reply)
+                                                },
+                                                onSendPoll = { q, opts -> viewModel.sendPoll(selectedChat.id, q, opts) },
+                                                onSendLocation = { t, a, c -> viewModel.sendLocation(selectedChat.id, t, a, c) },
+                                                onSendContact = { n, p, nt -> viewModel.sendContact(selectedChat.id, n, p, nt) },
+                                                onForwardMessage = { m, dest -> viewModel.forwardMessage(m, dest) },
+                                                onEditMessage = { id, txt -> viewModel.editMessage(selectedChat.id, id, txt) },
+                                                onDeleteMessage = { id -> viewModel.deleteMessage(selectedChat.id, id) },
+                                                onVotePoll = { id, idx -> viewModel.votePoll(selectedChat.id, id, idx) },
+                                                onReactMessage = { id, e -> viewModel.reactToMessage(selectedChat.id, id, e) },
+                                                onToggleStar = { id -> viewModel.toggleStarMessage(id) },
+                                                onStartCall = { type -> viewModel.startCall(selectedChat.title, selectedChat.id, type) },
+                                                onTogglePin = { viewModel.toggleChatPin(selectedChat) },
+                                                onToggleMute = { viewModel.toggleChatMute(selectedChat) },
+                                                onClearChat = { viewModel.clearChatMessages(selectedChat.id) },
+                                                onSetDisappearing = { h -> viewModel.setChatDisappearingTimer(selectedChat.id, h) },
+                                                onSetWallpaper = { wp -> viewModel.setWallpaperPreset(wp) },
+                                                onReportChat = { reason -> viewModel.reportChat(selectedChat.id, reason) },
+                                                onNotify = { viewModel.showMessage(it) }
+                                            )
+                                        } else {
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text("اختر محادثة لعرضها", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        1 -> UpdatesTabScreen(
+                            uiState = uiState,
+                            onPostStatus = { cap, hex -> viewModel.postStatus(cap, hex) },
+                            onViewStatus = { viewModel.markStatusViewed(it) },
+                            onReplyStatus = { st, txt -> viewModel.replyToStatus(st, txt) },
+                            onToggleFollowChannel = { viewModel.toggleFollowChannel(it) }
+                        )
+                        2 -> CommunitiesTabScreen(
+                            uiState = uiState,
+                            onOpenChat = { id ->
+                                viewModel.openChat(id)
+                                selectedTab = 0
+                            },
+                            onCreateCommunity = { name, desc -> viewModel.createCommunity(name, desc) }
+                        )
+                        3 -> CallsTabScreen(
+                            uiState = uiState,
+                            onStartCall = { name, id, type -> viewModel.startCall(name, id, type) },
+                            onNotify = { viewModel.showMessage(it) }
+                        )
+                    }
+                }
+            }
         }
     }
 }

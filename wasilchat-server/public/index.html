@@ -139,6 +139,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="overview">نظرة عامة وإحصائيات</button>
         <button class="tab" data-tab="chats">الدردشات والرسائل</button>
+        <button class="tab" data-tab="communities">المجتمعات</button>
         <button class="tab" data-tab="users">المستخدمون</button>
         <button class="tab" data-tab="broadcasts">البث والقنوات</button>
         <button class="tab" data-tab="reports">البلاغات والرقابة</button>
@@ -163,13 +164,32 @@
             <div class="list" id="chatsList"></div>
           </div>
           <div class="card">
-            <h3 id="activeChatTitle">اختر محادثة</h3>
+            <div class="row-between" style="margin-bottom:8px">
+              <h3 id="activeChatTitle" style="margin:0">اختر محادثة</h3>
+              <button id="clearChatBtn" class="btn-danger" style="padding:6px 10px;font-size:12px">مسح الرسائل</button>
+            </div>
             <div class="msg-list" id="chatMessages"></div>
             <div class="row">
               <input id="chatMsgInput" placeholder="اكتب رسالة من لوحة التحكم..." style="flex:1" />
               <button id="sendChatMsgBtn" class="btn-primary">إرسال</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Communities -->
+      <section id="tab-communities" class="hidden">
+        <div class="card" style="margin-bottom:14px">
+          <h3>إنشاء مجتمع جديد</h3>
+          <label>اسم المجتمع</label>
+          <input id="commName" placeholder="مثال: مجتمع المطورين" />
+          <label>وصف المجتمع</label>
+          <input id="commDesc" placeholder="وصف مختصر لأعضاء المجتمع..." />
+          <button id="createCommBtn" class="btn-primary" style="margin-top:10px">إنشاء المجتمع</button>
+        </div>
+        <div class="card">
+          <h3>المجتمعات النشطة</h3>
+          <div class="list" id="communitiesList"></div>
         </div>
       </section>
 
@@ -225,7 +245,7 @@
           <h3>إعدادات خادم WasilChat والرقابة</h3>
           <label>اسم عقدة الخادم</label>
           <input id="cfgNodeName" />
-          <label>شخصية المساعد الذكي (AI Persona)</label>
+          <label>وصف الخادم / رسالة الترحيب</label>
           <textarea id="cfgPersona"></textarea>
           <label>كلمات الحظر التلقائي (مفصولة بفاصلة)</label>
           <input id="cfgKeywords" />
@@ -400,6 +420,7 @@
       const metrics = [
         ['المستخدمون', appState.users.length],
         ['المحادثات', appState.chats.length],
+        ['المجتمعات', (appState.communities || []).length],
         ['إجمالي الرسائل', totalMsgs],
         ['الإعلانات والبث', appState.broadcasts.length],
         ['الحالات النشطة', appState.statuses.length],
@@ -451,6 +472,17 @@
       ));
       renderMessages();
 
+      // Communities
+      $('communitiesList').replaceChildren(...(appState.communities || []).map((cm) =>
+        el('div', { class: 'item row-between' }, [
+          el('div', {}, [
+            el('strong', { text: cm.name }),
+            el('div', { class: 'muted', text: cm.description || '' }),
+          ]),
+          el('span', { class: 'badge b-info', text: `${cm.memberCount || 1} عضو` }),
+        ])
+      ));
+
       // Users
       $('usersList').replaceChildren(...appState.users.map((u) =>
         el('div', { class: 'item row-between' }, [
@@ -493,7 +525,7 @@
           el('div', {}, [
             el('span', {
               class: 'badge ' + (b.priority === 'ALERT' ? 'b-danger' : b.priority === 'UPDATE' ? 'b-warn' : 'b-info'),
-              text: `${b.channelName} • ${b.priority}`,
+              text: `${b.channelName} • ${b.priority} • ${b.followerCount || 0} متابع`,
             }),
             el('div', { style: 'font-weight:700;margin-top:6px', text: b.title }),
             el('div', { class: 'muted', text: b.body }),
@@ -566,13 +598,60 @@
       const chat = (appState?.chats || []).find((c) => c.id === selectedChatId);
       $('activeChatTitle').textContent = chat ? chat.title : 'اختر محادثة';
       const msgs = (appState?.messages && selectedChatId) ? (appState.messages[selectedChatId] || []) : [];
-      $('chatMessages').replaceChildren(...msgs.map((m) =>
-        el('div', { class: 'msg' + (m.authorUid === currentUser?.userId ? ' mine' : '') }, [
-          el('strong', { text: m.senderName }),
+      $('chatMessages').replaceChildren(...msgs.map((m) => {
+        const metaParts = [];
+        if (m.edited) metaParts.push('معدّلة');
+        if (m.deleted) metaParts.push('محذوفة');
+        if (m.forwarded) metaParts.push('محوّلة');
+        if (m.messageType === 'POLL' && m.pollVotes) {
+          const total = Object.values(m.pollVotes).reduce((a, b) => a + Number(b || 0), 0);
+          metaParts.push(`${total} صوت`);
+        }
+        return el('div', { class: 'msg' + (m.authorUid === currentUser?.userId ? ' mine' : '') }, [
+          el('div', { class: 'row-between' }, [
+            el('strong', { text: m.senderName + (metaParts.length ? ` • ${metaParts.join(' · ')}` : '') }),
+            !m.deleted && (currentUser?.role === 'ADMIN' || m.authorUid === currentUser?.userId)
+              ? el('button', {
+                  class: 'btn-outline',
+                  style: 'padding:2px 8px;font-size:11px',
+                  text: 'حذف',
+                  onclick: async () => {
+                    await api(`/api/chats/${selectedChatId}/messages/${m.id}`, { method: 'DELETE' });
+                    loadBootstrap();
+                  },
+                })
+              : null,
+          ]),
           el('div', { text: m.text }),
-        ])
-      ));
+        ]);
+      }));
     }
+
+    $('clearChatBtn').addEventListener('click', async () => {
+      if (!selectedChatId) return;
+      try {
+        await api(`/api/chats/${selectedChatId}/messages`, { method: 'DELETE' });
+        loadBootstrap(true);
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    $('createCommBtn').addEventListener('click', async () => {
+      const name = $('commName').value.trim();
+      if (!name) return showToast('أدخل اسم المجتمع');
+      try {
+        await api('/api/communities', {
+          method: 'POST',
+          body: JSON.stringify({ name, description: $('commDesc').value.trim() }),
+        });
+        $('commName').value = '';
+        $('commDesc').value = '';
+        loadBootstrap(true);
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
 
     $('sendChatMsgBtn').addEventListener('click', async () => {
       if (!selectedChatId) return;

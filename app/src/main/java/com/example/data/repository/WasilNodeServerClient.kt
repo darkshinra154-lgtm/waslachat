@@ -9,6 +9,7 @@ import com.example.data.model.CallType
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatType
+import com.example.data.model.CommunityInfo
 import com.example.data.model.MessageType
 import com.example.data.model.ModerationReport
 import com.example.data.model.PublicUser
@@ -16,7 +17,6 @@ import com.example.data.model.ReportSeverity
 import com.example.data.model.ReportStatus
 import com.example.data.model.ServerNodeConfig
 import com.example.data.model.StatusStory
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +25,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Date
 import java.util.concurrent.TimeUnit
 
 data class ServerAuthSession(
@@ -41,11 +40,13 @@ data class ServerHealthInfo(
     val serverName: String,
     val needsAdminSetup: Boolean,
     val usersCount: Int,
-    val chatsCount: Int
+    val chatsCount: Int,
+    val maintenanceMode: Boolean
 )
 
 data class ServerBootstrapData(
     val users: List<PublicUser>,
+    val communities: List<CommunityInfo>,
     val chats: List<Chat>,
     val messagesByChat: Map<String, List<ChatMessage>>,
     val statuses: List<StatusStory>,
@@ -71,8 +72,6 @@ object WasilNodeServerClient {
         return trimmed
     }
 
-    private fun ts(ms: Long): Timestamp = Timestamp(Date(if (ms > 0L) ms else System.currentTimeMillis()))
-
     suspend fun checkHealth(rawBaseUrl: String): Result<ServerHealthInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val base = normalizeBaseUrl(rawBaseUrl)
@@ -88,7 +87,8 @@ object WasilNodeServerClient {
                     serverName = json.optString("server", "WasilChat Node Server"),
                     needsAdminSetup = json.optBoolean("needsAdminSetup", false),
                     usersCount = json.optInt("usersCount", 0),
-                    chatsCount = json.optInt("chatsCount", 0)
+                    chatsCount = json.optInt("chatsCount", 0),
+                    maintenanceMode = json.optBoolean("maintenanceMode", false)
                 )
             }
         }
@@ -128,6 +128,7 @@ object WasilNodeServerClient {
         runCatching {
             val json = executeJson("${session.baseUrl}/api/bootstrap", "GET", null, session.token)
             val users = parseUsers(json.optJSONArray("users"))
+            val communities = parseCommunities(json.optJSONArray("communities"))
             val chats = parseChats(json.optJSONArray("chats"))
             val messagesObj = json.optJSONObject("messages") ?: JSONObject()
             val messagesByChat = buildMap<String, List<ChatMessage>> {
@@ -146,6 +147,7 @@ object WasilNodeServerClient {
 
             ServerBootstrapData(
                 users = users,
+                communities = communities,
                 chats = chats,
                 messagesByChat = messagesByChat,
                 statuses = statuses,
@@ -155,6 +157,24 @@ object WasilNodeServerClient {
                 config = config,
                 auditLogs = auditLogs
             )
+        }
+    }
+
+    suspend fun createCommunity(
+        session: ServerAuthSession,
+        name: String,
+        description: String,
+        linkedGroupIds: List<String> = emptyList()
+    ): Result<CommunityInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().apply {
+                put("name", name)
+                put("description", description)
+                put("linkedGroupIds", JSONArray(linkedGroupIds))
+            }
+            val json = executeJson("${session.baseUrl}/api/communities", "POST", payload, session.token)
+            val o = json.getJSONObject("community")
+            parseSingleCommunity(o)
         }
     }
 
@@ -177,6 +197,22 @@ object WasilNodeServerClient {
         }
     }
 
+    suspend fun deleteChat(session: ServerAuthSession, chatId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                executeJson("${session.baseUrl}/api/chats/$chatId", "DELETE", null, session.token)
+                Unit
+            }
+        }
+
+    suspend fun clearChatMessages(session: ServerAuthSession, chatId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                executeJson("${session.baseUrl}/api/chats/$chatId/messages", "DELETE", null, session.token)
+                Unit
+            }
+        }
+
     suspend fun sendMessage(
         session: ServerAuthSession,
         chatId: String,
@@ -184,7 +220,8 @@ object WasilNodeServerClient {
         messageType: MessageType,
         mediaPreview: String?,
         voiceDurationSec: Long,
-        replyToText: String?
+        replyToText: String?,
+        forwarded: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply {
@@ -193,8 +230,46 @@ object WasilNodeServerClient {
                 if (!mediaPreview.isNullOrBlank()) put("mediaPreview", mediaPreview)
                 put("voiceDurationSec", voiceDurationSec)
                 if (!replyToText.isNullOrBlank()) put("replyToText", replyToText)
+                if (forwarded) put("forwarded", true)
             }
             executeJson("${session.baseUrl}/api/chats/$chatId/messages", "POST", payload, session.token)
+            Unit
+        }
+    }
+
+    suspend fun editMessage(
+        session: ServerAuthSession,
+        chatId: String,
+        messageId: String,
+        newText: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().put("text", newText)
+            executeJson("${session.baseUrl}/api/chats/$chatId/messages/$messageId", "PATCH", payload, session.token)
+            Unit
+        }
+    }
+
+    suspend fun deleteMessage(
+        session: ServerAuthSession,
+        chatId: String,
+        messageId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            executeJson("${session.baseUrl}/api/chats/$chatId/messages/$messageId", "DELETE", null, session.token)
+            Unit
+        }
+    }
+
+    suspend fun votePoll(
+        session: ServerAuthSession,
+        chatId: String,
+        messageId: String,
+        optionIndex: Int
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().put("optionIndex", optionIndex)
+            executeJson("${session.baseUrl}/api/chats/$chatId/messages/$messageId/vote", "POST", payload, session.token)
             Unit
         }
     }
@@ -245,6 +320,14 @@ object WasilNodeServerClient {
             }
         }
 
+    suspend fun toggleFollowBroadcast(session: ServerAuthSession, broadcastId: String): Result<Pair<Boolean, Int>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val json = executeJson("${session.baseUrl}/api/broadcasts/$broadcastId/follow", "POST", JSONObject(), session.token)
+                json.optBoolean("isFollowing", false) to json.optInt("followerCount", 0)
+            }
+        }
+
     suspend fun logCall(
         session: ServerAuthSession,
         peerId: String,
@@ -266,25 +349,6 @@ object WasilNodeServerClient {
         }
     }
 
-    suspend fun publishBroadcast(
-        session: ServerAuthSession,
-        channelName: String,
-        title: String,
-        body: String,
-        priority: BroadcastPriority
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = JSONObject().apply {
-                put("channelName", channelName)
-                put("title", title)
-                put("body", body)
-                put("priority", priority.name)
-            }
-            executeJson("${session.baseUrl}/api/broadcasts", "POST", payload, session.token)
-            Unit
-        }
-    }
-
     suspend fun createReport(
         session: ServerAuthSession,
         targetChatId: String,
@@ -302,54 +366,11 @@ object WasilNodeServerClient {
         }
     }
 
-    suspend fun updateReportStatus(session: ServerAuthSession, reportId: String, status: ReportStatus): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val payload = JSONObject().put("status", status.name)
-                executeJson("${session.baseUrl}/api/reports/$reportId", "PATCH", payload, session.token)
-                Unit
-            }
-        }
-
-    suspend fun toggleUserFlags(
-        session: ServerAuthSession,
-        userId: String,
-        verified: Boolean? = null,
-        banned: Boolean? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = JSONObject().apply {
-                verified?.let { put("verified", it) }
-                banned?.let { put("banned", it) }
-            }
-            executeJson("${session.baseUrl}/api/users/$userId/flags", "PATCH", payload, session.token)
-            Unit
-        }
-    }
-
     suspend fun updateProfile(session: ServerAuthSession, displayName: String, about: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val payload = JSONObject().put("displayName", displayName).put("about", about)
                 executeJson("${session.baseUrl}/api/profile", "PATCH", payload, session.token)
-                Unit
-            }
-        }
-
-    suspend fun saveConfig(session: ServerAuthSession, config: ServerNodeConfig): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val payload = JSONObject().apply {
-                    put("nodeName", config.nodeName)
-                    put("aiPersona", config.aiPersona)
-                    put("smartRepliesEnabled", config.smartRepliesEnabled)
-                    put("autoTranslateEnabled", config.autoTranslateEnabled)
-                    put("targetLanguage", config.targetLanguage)
-                    put("moderationKeywords", config.moderationKeywords)
-                    put("maintenanceMode", config.maintenanceMode)
-                    put("webhookEndpoint", config.webhookEndpoint)
-                }
-                executeJson("${session.baseUrl}/api/config", "PATCH", payload, session.token)
                 Unit
             }
         }
@@ -386,14 +407,35 @@ object WasilNodeServerClient {
                 userId = o.optString("userId"),
                 displayName = o.optString("displayName", "مستخدم"),
                 about = o.optString("about", ""),
+                email = o.optString("email", ""),
+                role = o.optString("role", "USER"),
                 online = o.optBoolean("online", false),
                 verified = o.optBoolean("verified", false),
                 banned = o.optBoolean("banned", false),
-                lastSeen = ts(o.optLong("lastSeenMs")),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                lastSeenMs = o.optLong("lastSeenMs", 0L),
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
+    }
+
+    private fun parseSingleCommunity(o: JSONObject): CommunityInfo {
+        val groupsArr = o.optJSONArray("linkedGroupIds") ?: JSONArray()
+        return CommunityInfo(
+            id = o.optString("id"),
+            name = o.optString("name", "مجتمع"),
+            description = o.optString("description", ""),
+            announcementChatId = o.optString("announcementChatId", ""),
+            linkedGroupIds = List(groupsArr.length()) { idx -> groupsArr.optString(idx) },
+            memberCount = o.optInt("memberCount", 1),
+            createdBy = o.optString("createdBy", ""),
+            createdAtMs = o.optLong("createdAtMs", 0L)
+        )
+    }
+
+    private fun parseCommunities(arr: JSONArray?): List<CommunityInfo> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i -> parseSingleCommunity(arr.getJSONObject(i)) }
     }
 
     private fun parseChats(arr: JSONArray?): List<Chat> {
@@ -413,8 +455,8 @@ object WasilNodeServerClient {
                 pinned = o.optBoolean("pinned", false),
                 muted = o.optBoolean("muted", false),
                 unreadCount = o.optLong("unreadCount", 0L),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
     }
@@ -423,6 +465,17 @@ object WasilNodeServerClient {
         if (arr == null) return emptyList()
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
+            val votesObj = o.optJSONObject("pollVotes")
+            val votesMap = buildMap<Int, Int> {
+                if (votesObj != null) {
+                    val keys = votesObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val idx = k.toIntOrNull()
+                        if (idx != null) put(idx, votesObj.optInt(k, 0))
+                    }
+                }
+            }
             ChatMessage(
                 id = o.optString("id"),
                 chatId = o.optString("chatId"),
@@ -435,9 +488,14 @@ object WasilNodeServerClient {
                 voiceDurationSec = o.optLong("voiceDurationSec", 0L),
                 replyToText = if (o.isNull("replyToText")) null else o.optString("replyToText"),
                 reaction = if (o.isNull("reaction")) null else o.optString("reaction"),
+                edited = o.optBoolean("edited", false),
+                deleted = o.optBoolean("deleted", false),
+                forwarded = o.optBoolean("forwarded", false),
+                pollVotes = votesMap,
+                myVote = if (o.isNull("myVote")) null else o.optInt("myVote"),
                 status = o.optString("status", "DELIVERED"),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
     }
@@ -454,8 +512,8 @@ object WasilNodeServerClient {
                 bgColorHex = o.optString("bgColorHex", "#0B3E2F"),
                 active = o.optBoolean("active", true),
                 viewCount = o.optLong("viewCount", 0L),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
     }
@@ -472,8 +530,10 @@ object WasilNodeServerClient {
                 body = o.optString("body", ""),
                 priority = o.optString("priority", BroadcastPriority.INFO.name),
                 published = o.optBoolean("published", true),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                followerCount = o.optInt("followerCount", 0),
+                isFollowing = o.optBoolean("isFollowing", false),
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
     }
@@ -490,7 +550,7 @@ object WasilNodeServerClient {
                 callType = o.optString("callType", CallType.VOICE.name),
                 direction = o.optString("direction", CallDirection.OUTGOING.name),
                 durationSeconds = o.optLong("durationSeconds", 0L),
-                createdAt = ts(o.optLong("createdAtMs"))
+                createdAtMs = o.optLong("createdAtMs", 0L)
             )
         }
     }
@@ -506,8 +566,8 @@ object WasilNodeServerClient {
                 reason = o.optString("reason", ""),
                 severity = o.optString("severity", ReportSeverity.MEDIUM.name),
                 status = o.optString("status", ReportStatus.OPEN.name),
-                createdAt = ts(o.optLong("createdAtMs")),
-                updatedAt = ts(o.optLong("updatedAtMs"))
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                updatedAtMs = o.optLong("updatedAtMs", 0L)
             )
         }
     }
@@ -518,14 +578,14 @@ object WasilNodeServerClient {
             id = "primary",
             userId = userId,
             nodeName = o.optString("nodeName", "WasilChat Node-JSON Server"),
-            aiPersona = o.optString("aiPersona", "أنت المساعد الذكي لمنصة WasilChat."),
+            aiPersona = o.optString("aiPersona", "خادم تواصل مستقل يعمل بقاعدة بيانات JSON."),
             smartRepliesEnabled = o.optBoolean("smartRepliesEnabled", true),
             autoTranslateEnabled = o.optBoolean("autoTranslateEnabled", false),
             targetLanguage = o.optString("targetLanguage", "Arabic"),
             moderationKeywords = o.optString("moderationKeywords", "spam,scam,phishing"),
             maintenanceMode = o.optBoolean("maintenanceMode", false),
             webhookEndpoint = o.optString("webhookEndpoint", ""),
-            updatedAt = ts(o.optLong("updatedAtMs"))
+            updatedAtMs = o.optLong("updatedAtMs", 0L)
         )
     }
 

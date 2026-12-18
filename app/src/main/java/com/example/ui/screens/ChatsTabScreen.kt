@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,689 +16,526 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.UiState
-import com.example.data.model.BroadcastAnnouncement
 import com.example.data.model.Chat
 import com.example.data.model.ChatType
-import com.example.data.model.PublicUser
-import com.example.ui.theme.AiAccent
+import com.example.data.model.formatChatTimestamp
 import com.example.ui.theme.ReadTickBlue
 import com.example.ui.theme.WasilEmerald
-import com.google.firebase.Timestamp
-import java.text.SimpleDateFormat
-import java.util.Locale
+import com.example.ui.theme.WasilEmeraldDark
+import com.example.ui.viewmodel.WasilUiState
 
-enum class ChatFilter(val label: String) {
+private enum class ChatFilter(val label: String) {
     ALL("الكل"),
     UNREAD("غير مقروءة"),
-    AI("الذكاء الاصطناعي"),
+    FAVORITES("المفضلة"),
     GROUPS("المجموعات"),
-    PINNED("المثبتة"),
     ARCHIVED("الأرشيف")
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatsTabScreen(
-    chatsState: UiState<List<Chat>>,
-    publicUsersState: UiState<List<PublicUser>>,
-    broadcastsState: UiState<List<BroadcastAnnouncement>>,
-    currentUserId: String,
-    selectedChatId: String?,
-    archivedChatIds: Set<String>,
+    uiState: WasilUiState,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onChatClick: (String) -> Unit,
+    onTogglePin: (Chat) -> Unit,
+    onToggleMute: (Chat) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onToggleArchive: (String) -> Unit,
-    onSelectChat: (Chat) -> Unit,
-    onCreateChat: (title: String, type: ChatType, members: List<String>, peerName: String) -> Unit
+    onMarkUnread: (String) -> Unit,
+    onDeleteChat: (String) -> Unit,
+    showNewChatDialog: Boolean,
+    onDismissNewChatDialog: () -> Unit,
+    onCreateChat: (title: String, type: ChatType, peerName: String) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var showSearchBar by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf(ChatFilter.ALL) }
-    var showNewChatDialog by remember { mutableStateOf(false) }
+    var menuChatId by remember { mutableStateOf<String?>(null) }
 
-    val latestBroadcast = (broadcastsState as? UiState.Success)?.data?.firstOrNull()
-    val allChats = (chatsState as? UiState.Success)?.data.orEmpty()
-    val unreadTotal = allChats.count { it.unreadCount > 0L && it.id !in archivedChatIds }
-    val aiCount = allChats.count { it.parsedChatType == ChatType.AI }
+    val archivedCount by remember(uiState.chats, uiState.archivedChatIds) {
+        derivedStateOf { uiState.chats.count { it.id in uiState.archivedChatIds } }
+    }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showNewChatDialog = true },
-                containerColor = WasilEmerald,
-                contentColor = Color(0xFF002117),
-                modifier = Modifier.testTag("new_chat_fab")
-            ) {
-                Icon(Icons.Default.AddComment, contentDescription = "محادثة جديدة")
+    val filteredChats by remember(
+        uiState.chats,
+        searchQuery,
+        activeFilter,
+        uiState.favoriteChatIds,
+        uiState.archivedChatIds
+    ) {
+        derivedStateOf {
+            val q = searchQuery.trim().lowercase()
+            uiState.chats
+                .filter { chat ->
+                    val inArchive = chat.id in uiState.archivedChatIds
+                    val matchesFilter = when (activeFilter) {
+                        ChatFilter.ALL -> !inArchive
+                        ChatFilter.UNREAD -> !inArchive && chat.unreadCount > 0L
+                        ChatFilter.FAVORITES -> !inArchive && chat.id in uiState.favoriteChatIds
+                        ChatFilter.GROUPS -> !inArchive && (
+                            chat.parsedChatType == ChatType.GROUP ||
+                                chat.parsedChatType == ChatType.COMMUNITY
+                            )
+                        ChatFilter.ARCHIVED -> inArchive
+                    }
+                    val matchesSearch = q.isEmpty() ||
+                        chat.title.lowercase().contains(q) ||
+                        chat.lastMessageText.lowercase().contains(q) ||
+                        chat.peerName.lowercase().contains(q)
+                    matchesFilter && matchesSearch
+                }
+                .sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.updatedAtMs })
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // WhatsApp-style pill search bar
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text("ابحث في الدردشات والرسائل...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "بحث") },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .testTag("chats_search_input")
+        )
+
+        // WhatsApp Filter Chips
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 6.dp)
+        ) {
+            items(ChatFilter.entries) { filter ->
+                val count = when (filter) {
+                    ChatFilter.UNREAD -> uiState.chats.count { it.unreadCount > 0L && it.id !in uiState.archivedChatIds }
+                    ChatFilter.ARCHIVED -> archivedCount
+                    else -> 0
+                }
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { activeFilter = filter },
+                    label = {
+                        Text(
+                            if (count > 0) "${filter.label} ($count)" else filter.label,
+                            fontWeight = if (activeFilter == filter) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                )
             }
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
-        ) {
-            // Compact summary strip
-            if (chatsState is UiState.Success && allChats.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QuickStatPill("المحادثات: ${allChats.size - archivedChatIds.size}", WasilEmerald)
-                    QuickStatPill("غير مقروء: $unreadTotal", Color(0xFF0EA5E9))
-                    QuickStatPill("AI: $aiCount", AiAccent)
-                }
-            }
 
-            // Search toggle row + filter chips
+        // Archived row shortcut when on ALL filter
+        if (activeFilter == ChatFilter.ALL && archivedCount > 0) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .combinedClickable(onClick = { activeFilter = ChatFilter.ARCHIVED })
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (showSearchBar) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("ابحث في المحادثات...") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = {
-                                searchQuery = ""
-                                showSearchBar = false
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق البحث")
-                            }
-                        },
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("chats_search_input")
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ChatFilter.entries.forEach { filter ->
-                            val label = if (filter == ChatFilter.ARCHIVED && archivedChatIds.isNotEmpty()) {
-                                "${filter.label} (${archivedChatIds.size})"
-                            } else filter.label
-                            FilterChip(
-                                selected = activeFilter == filter,
-                                onClick = { activeFilter = filter },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { showSearchBar = true },
-                        modifier = Modifier.testTag("chats_search_toggle")
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = "بحث")
-                    }
-                }
-            }
-
-            // Live Broadcast Banner
-            if (latestBroadcast != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Campaign,
-                            contentDescription = "إعلان الخادم",
-                            tint = WasilEmerald,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${latestBroadcast.channelName}: ${latestBroadcast.title}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = latestBroadcast.body,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            when (chatsState) {
-                is UiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = WasilEmerald)
-                    }
-                }
-                is UiState.Error -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = chatsState.message,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-                is UiState.Success -> {
-                    val filteredChats = remember(chatsState.data, searchQuery, activeFilter, archivedChatIds) {
-                        chatsState.data.filter { chat ->
-                            val isArchived = chat.id in archivedChatIds
-                            val matchesSearch = searchQuery.isBlank() ||
-                                chat.title.contains(searchQuery, ignoreCase = true) ||
-                                chat.lastMessageText.contains(searchQuery, ignoreCase = true)
-                            val matchesFilter = when (activeFilter) {
-                                ChatFilter.ALL -> !isArchived
-                                ChatFilter.UNREAD -> !isArchived && chat.unreadCount > 0L
-                                ChatFilter.AI -> !isArchived && chat.parsedChatType == ChatType.AI
-                                ChatFilter.GROUPS -> !isArchived && chat.parsedChatType == ChatType.GROUP
-                                ChatFilter.PINNED -> !isArchived && chat.pinned
-                                ChatFilter.ARCHIVED -> isArchived
-                            }
-                            matchesSearch && matchesFilter
-                        }
-                    }
-
-                    if (filteredChats.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = if (activeFilter == ChatFilter.ARCHIVED) Icons.Default.Archive else Icons.Default.AddComment,
-                                    contentDescription = null,
-                                    tint = WasilEmerald.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(56.dp)
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = if (activeFilter == ChatFilter.ARCHIVED) "الأرشيف فارغ" else "لا توجد محادثات مطابقة",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "اضغط على زر المحادثة الجديدة لبدء دردشة أو مجموعة أو غرفة AI.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 88.dp)
-                        ) {
-                            items(filteredChats, key = { it.id }) { chat ->
-                                val isArchived = chat.id in archivedChatIds
-                                ChatListRow(
-                                    chat = chat,
-                                    isSelected = chat.id == selectedChatId,
-                                    isArchived = isArchived,
-                                    currentUserId = currentUserId,
-                                    onToggleArchive = { onToggleArchive(chat.id) },
-                                    onClick = { onSelectChat(chat) }
-                                )
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 76.dp, end = 16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showNewChatDialog) {
-        NewChatDialog(
-            publicUsers = (publicUsersState as? UiState.Success)?.data.orEmpty()
-                .filter { it.userId != currentUserId && !it.banned },
-            onDismiss = { showNewChatDialog = false },
-            onCreateDirect = { user ->
-                showNewChatDialog = false
-                onCreateChat(
-                    user.displayName,
-                    ChatType.DIRECT,
-                    listOf(currentUserId, user.userId),
-                    user.displayName
+                Icon(
+                    Icons.Default.Archive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
                 )
-            },
-            onCreateGroup = { groupName, selectedUsers ->
-                showNewChatDialog = false
-                val members = (selectedUsers.map { it.userId } + currentUserId).distinct()
-                onCreateChat(
-                    groupName,
-                    ChatType.GROUP,
-                    members,
-                    "$groupName (${members.size})"
-                )
-            },
-            onCreateAiTopic = { topicTitle ->
-                showNewChatDialog = false
-                onCreateChat(
-                    topicTitle,
-                    ChatType.AI,
-                    listOf(currentUserId),
-                    "Wasil AI • $topicTitle"
-                )
-            }
-        )
-    }
-}
-
-@Composable
-private fun QuickStatPill(text: String, color: Color) {
-    Surface(
-        color = color.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
-    }
-}
-
-@Composable
-private fun ChatListRow(
-    chat: Chat,
-    isSelected: Boolean,
-    isArchived: Boolean,
-    currentUserId: String,
-    onToggleArchive: () -> Unit,
-    onClick: () -> Unit
-) {
-    val isAi = chat.parsedChatType == ChatType.AI
-    val isGroup = chat.parsedChatType == ChatType.GROUP
-    val bgColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        Color.Transparent
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
-            .testTag("chat_item_${chat.id}"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isAi) Brush.linearGradient(listOf(AiAccent, WasilEmerald))
-                    else Brush.linearGradient(listOf(WasilEmerald, Color(0xFF0B3E2F)))
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = when {
-                    isAi -> Icons.Default.AutoAwesome
-                    isGroup -> Icons.Default.Group
-                    else -> Icons.Default.Person
-                },
-                contentDescription = chat.title,
-                tint = Color.White,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Spacer(Modifier.width(18.dp))
+                Text(
+                    "الدردشات المؤرشفة",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
-                ) {
+                )
+                Text(
+                    archivedCount.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
+
+        if (filteredChats.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = chat.title,
+                        text = if (activeFilter == ChatFilter.ARCHIVED) "لا توجد محادثات مؤرشفة" else "لا توجد محادثات مطابقة",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (isAi) {
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Default.Verified,
-                            contentDescription = "ذكاء اصطناعي",
-                            tint = AiAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                 }
-                Text(
-                    text = formatTimestampShort(chat.updatedAt ?: chat.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 96.dp)
             ) {
-                if (chat.lastMessageSenderId == currentUserId) {
-                    Icon(
-                        imageVector = Icons.Default.DoneAll,
-                        contentDescription = "تمت القراءة",
-                        tint = ReadTickBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                }
-                Text(
-                    text = chat.lastMessageText.ifBlank { "ابدأ المراسلة الآن..." },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (chat.unreadCount > 0L) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(WasilEmerald)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = chat.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF002117),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                if (chat.muted) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.NotificationsOff,
-                        contentDescription = "مكتوم",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                if (chat.pinned) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = "مثبت",
-                        tint = WasilEmerald,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        }
+                items(filteredChats, key = { it.id }) { chat ->
+                    val isSelected = uiState.selectedChatId == chat.id
+                    val isFavorite = chat.id in uiState.favoriteChatIds
+                    val isArchived = chat.id in uiState.archivedChatIds
+                    val isMineLast = chat.lastMessageSenderId == uiState.currentUserId && uiState.currentUserId.isNotBlank()
 
-        IconButton(onClick = onToggleArchive) {
-            Icon(
-                imageVector = if (isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
-                contentDescription = if (isArchived) "استعادة" else "أرشفة",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun NewChatDialog(
-    publicUsers: List<PublicUser>,
-    onDismiss: () -> Unit,
-    onCreateDirect: (PublicUser) -> Unit,
-    onCreateGroup: (String, List<PublicUser>) -> Unit,
-    onCreateAiTopic: (String) -> Unit
-) {
-    var mode by remember { mutableStateOf(0) }
-    var titleInput by remember { mutableStateOf("") }
-    val selectedMembers = remember { mutableStateListOf<PublicUser>() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("إنشاء محادثة جديدة", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("فردي") })
-                    FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("مجموعة") })
-                    FilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text("غرفة AI") })
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                when (mode) {
-                    2 -> {
-                        OutlinedTextField(
-                            value = titleInput,
-                            onValueChange = { titleInput = it },
-                            label = { Text("اسم غرفة المساعد الذكي") },
-                            placeholder = { Text("مثال: مساعد البرمجة / العمل") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    1 -> {
-                        OutlinedTextField(
-                            value = titleInput,
-                            onValueChange = { titleInput = it },
-                            label = { Text("اسم المجموعة") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text("اختر الأعضاء (${selectedMembers.size}):", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(6.dp))
-                        if (publicUsers.isEmpty()) {
-                            Text(
-                                text = "لا يوجد مستخدمون آخرون حالياً. يمكنك إنشاء المجموعة والبدء فوراً.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            LazyColumn(modifier = Modifier.height(160.dp)) {
-                                items(publicUsers, key = { it.userId }) { user ->
-                                    val checked = selectedMembers.any { it.userId == user.userId }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                if (checked) selectedMembers.removeAll { it.userId == user.userId }
-                                                else selectedMembers.add(user)
-                                            }
-                                            .padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { isChecked ->
-                                                if (isChecked) {
-                                                    if (!checked) selectedMembers.add(user)
-                                                } else {
-                                                    selectedMembers.removeAll { it.userId == user.userId }
-                                                }
-                                            }
-                                        )
-                                        Text(user.displayName, style = MaterialTheme.typography.bodyMedium)
-                                    }
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                    else Color.Transparent
+                                )
+                                .combinedClickable(
+                                    onClick = { onChatClick(chat.id) },
+                                    onLongClick = { menuChatId = chat.id }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .testTag("chat_item_${chat.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ChatAvatarCircle(chat = chat)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = chat.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = formatChatTimestamp(chat.updatedAtMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (chat.unreadCount > 0L) WasilEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (chat.unreadCount > 0L) FontWeight.Bold else FontWeight.Normal
+                                    )
                                 }
-                            }
-                        }
-                    }
-                    else -> {
-                        if (publicUsers.isEmpty()) {
-                            Text(
-                                text = "لم ينضم مستخدمون آخرون بعد. يمكنك إنشاء غرفة ملاحظات أو غرفة AI الآن.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = titleInput,
-                                onValueChange = { titleInput = it },
-                                label = { Text("اسم مساحة الملاحظات") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            LazyColumn(modifier = Modifier.height(200.dp)) {
-                                items(publicUsers, key = { it.userId }) { user ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onCreateDirect(user) }
-                                            .padding(vertical = 10.dp, horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(WasilEmerald),
-                                            contentAlignment = Alignment.Center
+                                Spacer(Modifier.height(3.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isMineLast && uiState.privacySettings.readReceiptsEnabled) {
+                                        Icon(
+                                            Icons.Default.DoneAll,
+                                            contentDescription = "مقروءة",
+                                            tint = ReadTickBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = chat.lastMessageText.ifBlank { "اضغط لبدء المحادثة" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isFavorite) {
+                                        Icon(
+                                            Icons.Default.Favorite,
+                                            contentDescription = "مفضلة",
+                                            tint = Color(0xFFF43F5E),
+                                            modifier = Modifier.size(15.dp).padding(end = 2.dp)
+                                        )
+                                    }
+                                    if (chat.muted) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.Default.VolumeOff,
+                                            contentDescription = "مكتومة",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    if (chat.pinned) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.Default.PushPin,
+                                            contentDescription = "مثبتة",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    if (chat.unreadCount > 0L) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            color = WasilEmerald,
+                                            shape = CircleShape
                                         ) {
-                                            Icon(Icons.Default.Person, contentDescription = null, tint = Color.White)
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(user.displayName, style = MaterialTheme.typography.titleSmall)
                                             Text(
-                                                user.about,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
+                                                text = chat.unreadCount.toString(),
+                                                color = WasilEmeraldDark,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (mode == 2 || mode == 1 || (mode == 0 && publicUsers.isEmpty())) {
-                TextButton(
-                    onClick = {
-                        when (mode) {
-                            2 -> onCreateAiTopic(titleInput.ifBlank { "غرفة ذكاء اصطناعي" })
-                            1 -> onCreateGroup(titleInput.ifBlank { "مجموعة واصل" }, selectedMembers.toList())
-                            else -> onCreateAiTopic(titleInput.ifBlank { "مساحة ملاحظاتي" })
+
+                        DropdownMenu(
+                            expanded = menuChatId == chat.id,
+                            onDismissRequest = { menuChatId = null }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (chat.pinned) "إلغاء التثبيت" else "تثبيت المحادثة") },
+                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                                onClick = {
+                                    menuChatId = null
+                                    onTogglePin(chat)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (chat.muted) "تفعيل الإشعارات" else "كتم الإشعارات") },
+                                leadingIcon = { Icon(Icons.Default.VolumeOff, contentDescription = null) },
+                                onClick = {
+                                    menuChatId = null
+                                    onToggleMute(chat)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isFavorite) "إزالة من المفضلة" else "إضافة للمفضلة") },
+                                leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null) },
+                                onClick = {
+                                    menuChatId = null
+                                    onToggleFavorite(chat.id)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (chat.unreadCount > 0L) "تمييز كمقروءة" else "تمييز كغير مقروءة") },
+                                leadingIcon = { Icon(Icons.Default.MarkChatUnread, contentDescription = null) },
+                                onClick = {
+                                    menuChatId = null
+                                    onMarkUnread(chat.id)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isArchived) "إلغاء الأرشفة" else "أرشفة المحادثة") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    menuChatId = null
+                                    onToggleArchive(chat.id)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("حذف المحادثة", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuChatId = null
+                                    onDeleteChat(chat.id)
+                                }
+                            )
                         }
                     }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 78.dp, end = 14.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showNewChatDialog) {
+        var title by remember { mutableStateOf("") }
+        var peer by remember { mutableStateOf("") }
+        var selectedType by remember { mutableStateOf(ChatType.DIRECT) }
+        AlertDialog(
+            onDismissRequest = onDismissNewChatDialog,
+            title = { Text("بدء محادثة جديدة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("اسم المحادثة أو المجموعة") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("new_chat_title_input")
+                    )
+                    OutlinedTextField(
+                        value = peer,
+                        onValueChange = { peer = it },
+                        label = { Text("وصف مختصر / رقم الهاتف (اختياري)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text("نوع المحادثة:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    listOf(
+                        ChatType.DIRECT to "محادثة فردية",
+                        ChatType.GROUP to "مجموعة جديدة",
+                        ChatType.CHANNEL to "قناة / قائمة بث",
+                        ChatType.NOTES to "ملاحظات محفوظة"
+                    ).forEach { (type, lbl) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(onClick = { selectedType = type })
+                        ) {
+                            RadioButton(selected = selectedType == type, onClick = { selectedType = type })
+                            Text(lbl)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (title.isNotBlank()) {
+                            onCreateChat(title, selectedType, peer.ifBlank { title })
+                            onDismissNewChatDialog()
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_new_chat_button")
                 ) {
                     Text("إنشاء")
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissNewChatDialog) { Text("إلغاء") }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
-        }
-    )
+        )
+    }
 }
 
-fun formatTimestampShort(ts: Timestamp?): String {
-    if (ts == null) return ""
-    val fmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
-    return fmt.format(ts.toDate())
+@Composable
+private fun ChatAvatarCircle(chat: Chat) {
+    val bgColor = when (chat.parsedChatType) {
+        ChatType.NOTES -> Color(0xFF0F766E)
+        ChatType.GROUP -> Color(0xFF4F46E5)
+        ChatType.COMMUNITY -> Color(0xFF047857)
+        ChatType.CHANNEL -> Color(0xFFD97706)
+        ChatType.DIRECT -> WasilEmerald.copy(alpha = 0.22f)
+    }
+    Box(modifier = Modifier.size(52.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(bgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            when (chat.parsedChatType) {
+                ChatType.NOTES -> Icon(Icons.Default.Bookmark, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                ChatType.GROUP -> Icon(Icons.Default.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                ChatType.COMMUNITY -> Icon(Icons.Default.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                ChatType.CHANNEL -> Icon(Icons.Default.Campaign, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                ChatType.DIRECT -> Text(
+                    text = chat.title.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (chat.parsedChatType == ChatType.DIRECT && (chat.peerName.contains("متصل") || chat.pinned)) {
+            Box(
+                modifier = Modifier
+                    .size(13.dp)
+                    .align(Alignment.BottomEnd)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(WasilEmerald)
+            )
+        }
+    }
 }

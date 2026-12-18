@@ -117,8 +117,20 @@ function timeLabelNow() {
 function createSeedDatabase() {
   const now = Date.now();
   return {
-    version: 1,
+    version: 2,
     users: [],
+    communities: [
+      {
+        id: 'comm_wasil_hub',
+        name: 'مجتمع WasilChat الرسمي',
+        description: 'المجتمع الرئيسي لمستخدمي تطبيق WasilChat للتنسيق والأخبار والدعم الفني.',
+        announcementChatId: 'chat_comm_announce',
+        linkedGroupIds: ['chat_team_group'],
+        memberCount: 142,
+        createdBy: 'admin_system',
+        createdAtMs: now - 86400000,
+      },
+    ],
     chats: [
       {
         id: 'chat_official_support',
@@ -134,6 +146,21 @@ function createSeedDatabase() {
         unreadCount: 1,
         createdAtMs: now - 3600000,
         updatedAtMs: now - 120000,
+      },
+      {
+        id: 'chat_comm_announce',
+        title: 'إعلانات مجتمع WasilChat',
+        chatType: 'COMMUNITY',
+        memberUids: ['admin_system'],
+        peerName: 'قناة إعلانات المجتمع',
+        createdBy: 'admin_system',
+        lastMessageText: 'أهلاً بكم في مجتمع WasilChat! هنا تصل أهم الإعلانات والتحديثات.',
+        lastMessageSenderId: 'admin_system',
+        pinned: false,
+        muted: false,
+        unreadCount: 2,
+        createdAtMs: now - 86400000,
+        updatedAtMs: now - 300000,
       },
       {
         id: 'chat_team_group',
@@ -165,10 +192,37 @@ function createSeedDatabase() {
           voiceDurationSec: 0,
           replyToText: null,
           reaction: '🚀',
+          edited: false,
+          deleted: false,
+          forwarded: false,
+          pollVotesByUser: {},
           status: 'READ',
           memberUids: ['admin_system'],
           createdAtMs: now - 120000,
           updatedAtMs: now - 120000,
+        },
+      ],
+      chat_comm_announce: [
+        {
+          id: 'msg_comm_1',
+          chatId: 'chat_comm_announce',
+          authorUid: 'admin_system',
+          senderName: 'إدارة المجتمع',
+          senderRole: 'SYSTEM',
+          text: 'أهلاً بكم في مجتمع WasilChat! هنا تصل أهم الإعلانات والتحديثات مباشرة لكل الأعضاء.',
+          messageType: 'TEXT',
+          mediaPreview: null,
+          voiceDurationSec: 0,
+          replyToText: null,
+          reaction: '❤️',
+          edited: false,
+          deleted: false,
+          forwarded: false,
+          pollVotesByUser: {},
+          status: 'READ',
+          memberUids: ['admin_system'],
+          createdAtMs: now - 300000,
+          updatedAtMs: now - 300000,
         },
       ],
       chat_team_group: [
@@ -184,6 +238,10 @@ function createSeedDatabase() {
           voiceDurationSec: 0,
           replyToText: null,
           reaction: null,
+          edited: false,
+          deleted: false,
+          forwarded: false,
+          pollVotesByUser: { admin_system: 0 },
           status: 'READ',
           memberUids: ['admin_system'],
           createdAtMs: now - 600000,
@@ -210,9 +268,10 @@ function createSeedDatabase() {
         authorUid: 'admin_system',
         channelName: 'قناة Wasil الرسمية',
         title: 'تم تشغيل خادم Node.js الخاص بنجاح',
-        body: 'يمكنك الآن إدارة المستخدمين، البث المباشر، الرسائل، البلاغات، والنسخ الاحتياطي لملف db.json من موقع التحكم مباشرة.',
+        body: 'يمكنك الآن إدارة المستخدمين، البث المباشر، المجتمعات، الرسائل، البلاغات، والنسخ الاحتياطي لملف db.json من موقع التحكم مباشرة.',
         priority: 'INFO',
         published: true,
+        followerUids: ['admin_system'],
         createdAtMs: now - 3600000,
         updatedAtMs: now - 3600000,
       },
@@ -232,7 +291,7 @@ function createSeedDatabase() {
     ],
     config: {
       nodeName: 'WasilChat Node-JSON Server',
-      aiPersona: 'أنت المساعد الذكي لمنصة WasilChat. أجب بوضوح واحترافية باللغة العربية.',
+      aiPersona: 'خادم تواصل مستقل يعمل بقاعدة بيانات JSON بدون اعتماد على خدمات خارجية.',
       smartRepliesEnabled: true,
       autoTranslateEnabled: false,
       targetLanguage: 'Arabic',
@@ -290,6 +349,32 @@ function saveDatabase(data) {
 }
 
 let db = loadDatabase();
+if (!Array.isArray(db.communities)) {
+  db.communities = [];
+}
+
+function formatMessageForClient(msg, viewerUid) {
+  const votesMap = msg.pollVotesByUser && typeof msg.pollVotesByUser === 'object'
+    ? msg.pollVotesByUser
+    : {};
+  const counts = {};
+  for (const idx of Object.values(votesMap)) {
+    const key = String(idx);
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  const myVote = viewerUid && Object.prototype.hasOwnProperty.call(votesMap, viewerUid)
+    ? votesMap[viewerUid]
+    : null;
+  const { pollVotesByUser, ...safeMsg } = msg;
+  return {
+    ...safeMsg,
+    edited: Boolean(msg.edited),
+    deleted: Boolean(msg.deleted),
+    forwarded: Boolean(msg.forwarded),
+    pollVotes: counts,
+    myVote,
+  };
+}
 
 function pushAudit(title, detail) {
   db.auditLogs = [
@@ -565,14 +650,12 @@ const server = http.createServer(async (req, res) => {
       };
       db.users.push(user);
 
-      // Attach official support chat
-      const supportChat = db.chats.find((c) => c.id === 'chat_official_support');
-      if (supportChat && !supportChat.memberUids.includes(user.userId)) {
-        supportChat.memberUids.push(user.userId);
-      }
-      const teamChat = db.chats.find((c) => c.id === 'chat_team_group');
-      if (teamChat && !teamChat.memberUids.includes(user.userId)) {
-        teamChat.memberUids.push(user.userId);
+      // Attach official support, community announcements, and team chats
+      for (const cid of ['chat_official_support', 'chat_comm_announce', 'chat_team_group']) {
+        const c = db.chats.find((item) => item.id === cid);
+        if (c && !c.memberUids.includes(user.userId)) {
+          c.memberUids.push(user.userId);
+        }
       }
       pushAudit('مستخدم جديد', `انضم ${displayName} (${identifier})`);
       saveDatabase(db);
@@ -641,17 +724,29 @@ const server = http.createServer(async (req, res) => {
         : db.chats.filter((c) => c.memberUids.includes(user.userId));
       const messagesByChat = {};
       for (const c of visibleChats) {
-        messagesByChat[c.id] = Array.isArray(db.messages[c.id]) ? db.messages[c.id] : [];
+        const list = Array.isArray(db.messages[c.id]) ? db.messages[c.id] : [];
+        messagesByChat[c.id] = list.map((m) => formatMessageForClient(m, user.userId));
       }
+      const broadcastsView = db.broadcasts
+        .filter((b) => b.published !== false)
+        .map((b) => {
+          const followers = Array.isArray(b.followerUids) ? b.followerUids : [];
+          return {
+            ...b,
+            followerCount: followers.length,
+            isFollowing: followers.includes(user.userId),
+          };
+        });
       return sendJson(req, res, 200, {
         me: publicUserView(user),
         users: isAdmin
           ? db.users.map(publicUserView)
           : db.users.filter((u) => !u.banned).map(publicUserView),
+        communities: Array.isArray(db.communities) ? db.communities : [],
         chats: visibleChats,
         messages: messagesByChat,
         statuses: db.statuses.filter((s) => s.active !== false),
-        broadcasts: db.broadcasts.filter((b) => b.published !== false),
+        broadcasts: broadcastsView,
         calls: db.calls.filter((c) => isAdmin || c.userId === user.userId),
         reports: db.reports.filter((r) => isAdmin || r.reporterUid === user.userId),
         config: db.config,
@@ -660,13 +755,80 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Create community
+    if (pathname === '/api/communities' && method === 'POST') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const body = await readJsonBody(req);
+      const name = cleanStr(body.name, 80);
+      if (!name) return sendJson(req, res, 400, { error: 'اسم المجتمع مطلوب.' });
+      const description = cleanStr(body.description, 240, 'مجتمع منظم للتواصل والإعلانات.');
+      const now = Date.now();
+      const announceChatId = safeId('chat');
+      const announceChat = {
+        id: announceChatId,
+        title: `إعلانات ${name}`,
+        chatType: 'COMMUNITY',
+        memberUids: [user.userId],
+        peerName: name,
+        createdBy: user.userId,
+        lastMessageText: `تم إنشاء مجتمع "${name}"`,
+        lastMessageSenderId: user.userId,
+        pinned: false,
+        muted: false,
+        unreadCount: 0,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      db.chats.unshift(announceChat);
+      db.messages[announceChatId] = [
+        {
+          id: safeId('msg'),
+          chatId: announceChatId,
+          authorUid: user.userId,
+          senderName: user.displayName,
+          senderRole: 'SYSTEM',
+          text: `أهلاً بكم في مجتمع "${name}"! ${description}`,
+          messageType: 'SYSTEM',
+          mediaPreview: null,
+          voiceDurationSec: 0,
+          replyToText: null,
+          reaction: null,
+          edited: false,
+          deleted: false,
+          forwarded: false,
+          pollVotesByUser: {},
+          status: 'READ',
+          memberUids: [user.userId],
+          createdAtMs: now,
+          updatedAtMs: now,
+        },
+      ];
+      const comm = {
+        id: safeId('comm'),
+        name,
+        description,
+        announcementChatId: announceChatId,
+        linkedGroupIds: Array.isArray(body.linkedGroupIds)
+          ? body.linkedGroupIds.filter((x) => typeof x === 'string').slice(0, 10)
+          : [],
+        memberCount: 1,
+        createdBy: user.userId,
+        createdAtMs: now,
+      };
+      db.communities.unshift(comm);
+      pushAudit('مجتمع جديد', `${user.displayName} أنشأ مجتمع: ${name}`);
+      saveDatabase(db);
+      return sendJson(req, res, 201, { community: comm, chat: announceChat });
+    }
+
     // Create chat
     if (pathname === '/api/chats' && method === 'POST') {
       const user = requireAuth(req, res);
       if (!user) return;
       const body = await readJsonBody(req);
       const title = cleanStr(body.title, 80, 'محادثة جديدة');
-      const allowedTypes = ['DIRECT', 'GROUP', 'AI'];
+      const allowedTypes = ['DIRECT', 'GROUP', 'COMMUNITY', 'CHANNEL', 'NOTES'];
       const chatType = allowedTypes.includes(body.chatType) ? body.chatType : 'DIRECT';
       const peerName = cleanStr(body.peerName, 80, title);
       const extraMembers = Array.isArray(body.memberUids)
@@ -710,7 +872,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const text = cleanStr(body.text, 4000);
       if (!text) return sendJson(req, res, 400, { error: 'نص الرسالة فارغ.' });
-      const allowedMsgTypes = ['TEXT', 'IMAGE', 'VOICE', 'POLL', 'SYSTEM'];
+      const allowedMsgTypes = ['TEXT', 'IMAGE', 'VOICE', 'POLL', 'LOCATION', 'CONTACT', 'SYSTEM'];
       const messageType = allowedMsgTypes.includes(body.messageType) ? body.messageType : 'TEXT';
 
       // Auto-moderation keyword check (applies to non-admin text messages)
@@ -739,6 +901,10 @@ const server = http.createServer(async (req, res) => {
         voiceDurationSec: cleanNum(body.voiceDurationSec, 0, 600, 0),
         replyToText: body.replyToText ? cleanStr(body.replyToText, 200) : null,
         reaction: null,
+        edited: false,
+        deleted: false,
+        forwarded: Boolean(body.forwarded),
+        pollVotesByUser: {},
         status: 'DELIVERED',
         memberUids: chat.memberUids,
         createdAtMs: now,
@@ -753,11 +919,51 @@ const server = http.createServer(async (req, res) => {
           ? `رسالة صوتية (${msg.voiceDurationSec}ث)`
           : messageType === 'IMAGE'
             ? 'صورة مرفقة'
-            : text.slice(0, 120);
+            : messageType === 'LOCATION'
+              ? 'موقع جغرافي'
+              : messageType === 'CONTACT'
+                ? 'جهة اتصال'
+                : text.slice(0, 120);
       chat.lastMessageSenderId = user.userId;
       chat.updatedAtMs = now;
       saveDatabase(db);
-      return sendJson(req, res, 201, { message: msg });
+      return sendJson(req, res, 201, { message: formatMessageForClient(msg, user.userId) });
+    }
+
+    // Clear all messages in a chat
+    if (chatMsgMatch && method === 'DELETE') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const chatId = chatMsgMatch[1];
+      const chat = db.chats.find((c) => c.id === chatId);
+      if (!chat) return sendJson(req, res, 404, { error: 'المحادثة غير موجودة.' });
+      if (user.role !== 'ADMIN' && !chat.memberUids.includes(user.userId)) {
+        return sendJson(req, res, 403, { error: 'غير مصرح.' });
+      }
+      db.messages[chatId] = [];
+      chat.lastMessageText = 'تم مسح الرسائل';
+      chat.updatedAtMs = Date.now();
+      saveDatabase(db);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    // Delete chat
+    const chatDelMatch = pathname.match(/^\/api\/chats\/([a-zA-Z0-9_-]+)$/);
+    if (chatDelMatch && method === 'DELETE') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const chatId = chatDelMatch[1];
+      const idx = db.chats.findIndex((c) => c.id === chatId);
+      if (idx === -1) return sendJson(req, res, 404, { error: 'المحادثة غير موجودة.' });
+      const chat = db.chats[idx];
+      if (user.role !== 'ADMIN' && chat.createdBy !== user.userId) {
+        return sendJson(req, res, 403, { error: 'يمكن لمنشئ المحادثة أو المسؤول فقط حذفها.' });
+      }
+      db.chats.splice(idx, 1);
+      delete db.messages[chatId];
+      pushAudit('حذف محادثة', `${user.displayName} حذف: ${chat.title}`);
+      saveDatabase(db);
+      return sendJson(req, res, 200, { ok: true });
     }
 
     // Toggle chat pin/mute
@@ -778,6 +984,91 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { chat });
     }
 
+    // Edit message (author or admin)
+    const msgItemMatch = pathname.match(/^\/api\/chats\/([a-zA-Z0-9_-]+)\/messages\/([a-zA-Z0-9_-]+)$/);
+    if (msgItemMatch && method === 'PATCH') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const [, chatId, msgId] = msgItemMatch;
+      const chat = db.chats.find((c) => c.id === chatId);
+      if (!chat || (user.role !== 'ADMIN' && !chat.memberUids.includes(user.userId))) {
+        return sendJson(req, res, 403, { error: 'غير مصرح.' });
+      }
+      const msg = (db.messages[chatId] || []).find((m) => m.id === msgId);
+      if (!msg) return sendJson(req, res, 404, { error: 'الرسالة غير موجودة.' });
+      if (user.role !== 'ADMIN' && msg.authorUid !== user.userId) {
+        return sendJson(req, res, 403, { error: 'يمكنك تعديل رسائلك فقط.' });
+      }
+      if (msg.deleted) return sendJson(req, res, 400, { error: 'لا يمكن تعديل رسالة محذوفة.' });
+      const body = await readJsonBody(req);
+      const newText = cleanStr(body.text, 4000);
+      if (!newText) return sendJson(req, res, 400, { error: 'نص الرسالة فارغ.' });
+      msg.text = newText;
+      msg.edited = true;
+      msg.updatedAtMs = Date.now();
+      const arr = db.messages[chatId] || [];
+      if (arr.length > 0 && arr[arr.length - 1].id === msg.id) {
+        chat.lastMessageText = newText.slice(0, 120);
+        chat.updatedAtMs = msg.updatedAtMs;
+      }
+      saveDatabase(db);
+      return sendJson(req, res, 200, { message: formatMessageForClient(msg, user.userId) });
+    }
+
+    // Delete message (soft delete matching WhatsApp behavior)
+    if (msgItemMatch && method === 'DELETE') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const [, chatId, msgId] = msgItemMatch;
+      const chat = db.chats.find((c) => c.id === chatId);
+      if (!chat || (user.role !== 'ADMIN' && !chat.memberUids.includes(user.userId))) {
+        return sendJson(req, res, 403, { error: 'غير مصرح.' });
+      }
+      const msg = (db.messages[chatId] || []).find((m) => m.id === msgId);
+      if (!msg) return sendJson(req, res, 404, { error: 'الرسالة غير موجودة.' });
+      if (user.role !== 'ADMIN' && msg.authorUid !== user.userId) {
+        return sendJson(req, res, 403, { error: 'يمكنك حذف رسائلك فقط.' });
+      }
+      msg.deleted = true;
+      msg.text = 'تم حذف هذه الرسالة';
+      msg.reaction = null;
+      msg.mediaPreview = null;
+      msg.updatedAtMs = Date.now();
+      const arr = db.messages[chatId] || [];
+      if (arr.length > 0 && arr[arr.length - 1].id === msg.id) {
+        chat.lastMessageText = 'تم حذف هذه الرسالة';
+        chat.updatedAtMs = msg.updatedAtMs;
+      }
+      saveDatabase(db);
+      return sendJson(req, res, 200, { message: formatMessageForClient(msg, user.userId) });
+    }
+
+    // Vote on poll message
+    const voteMatch = pathname.match(/^\/api\/chats\/([a-zA-Z0-9_-]+)\/messages\/([a-zA-Z0-9_-]+)\/vote$/);
+    if (voteMatch && method === 'POST') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const [, chatId, msgId] = voteMatch;
+      const chat = db.chats.find((c) => c.id === chatId);
+      if (!chat || (user.role !== 'ADMIN' && !chat.memberUids.includes(user.userId))) {
+        return sendJson(req, res, 403, { error: 'غير مصرح.' });
+      }
+      const msg = (db.messages[chatId] || []).find((m) => m.id === msgId);
+      if (!msg || msg.messageType !== 'POLL') {
+        return sendJson(req, res, 404, { error: 'الاستطلاع غير موجود.' });
+      }
+      const body = await readJsonBody(req);
+      const optionIndex = cleanNum(body.optionIndex, 0, 10, -1);
+      if (optionIndex < 0) return sendJson(req, res, 400, { error: 'خيار غير صالح.' });
+      if (!msg.pollVotesByUser || typeof msg.pollVotesByUser !== 'object') {
+        msg.pollVotesByUser = {};
+      }
+      msg.pollVotesByUser[user.userId] = optionIndex;
+      msg.updatedAtMs = Date.now();
+      saveDatabase(db);
+      return sendJson(req, res, 200, { message: formatMessageForClient(msg, user.userId) });
+    }
+
     // React to message
     const reactMatch = pathname.match(/^\/api\/chats\/([a-zA-Z0-9_-]+)\/messages\/([a-zA-Z0-9_-]+)\/react$/);
     if (reactMatch && method === 'PATCH') {
@@ -794,7 +1085,7 @@ const server = http.createServer(async (req, res) => {
       msg.reaction = cleanStr(body.reaction, 16, null);
       msg.updatedAtMs = Date.now();
       saveDatabase(db);
-      return sendJson(req, res, 200, { message: msg });
+      return sendJson(req, res, 200, { message: formatMessageForClient(msg, user.userId) });
     }
 
     // Status stories
@@ -867,13 +1158,35 @@ const server = http.createServer(async (req, res) => {
         body: textBody,
         priority,
         published: true,
+        followerUids: [admin.userId],
         createdAtMs: now,
         updatedAtMs: now,
       };
       db.broadcasts.unshift(bc);
       pushAudit('بث رسمي', `[${priority}] ${title}`);
       saveDatabase(db);
-      return sendJson(req, res, 201, { broadcast: bc });
+      return sendJson(req, res, 201, { broadcast: { ...bc, followerCount: 1, isFollowing: true } });
+    }
+
+    // Toggle channel follow
+    const bcFollowMatch = pathname.match(/^\/api\/broadcasts\/([a-zA-Z0-9_-]+)\/follow$/);
+    if (bcFollowMatch && method === 'POST') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const bc = db.broadcasts.find((b) => b.id === bcFollowMatch[1]);
+      if (!bc) return sendJson(req, res, 404, { error: 'القناة غير موجودة.' });
+      if (!Array.isArray(bc.followerUids)) bc.followerUids = [];
+      const exists = bc.followerUids.includes(user.userId);
+      if (exists) {
+        bc.followerUids = bc.followerUids.filter((id) => id !== user.userId);
+      } else {
+        bc.followerUids.push(user.userId);
+      }
+      saveDatabase(db);
+      return sendJson(req, res, 200, {
+        isFollowing: !exists,
+        followerCount: bc.followerUids.length,
+      });
     }
 
     const bcDelMatch = pathname.match(/^\/api\/broadcasts\/([a-zA-Z0-9_-]+)$/);
